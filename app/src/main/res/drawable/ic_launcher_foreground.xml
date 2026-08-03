@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icono provisional: silueta de tarjeta sobre el fondo verde del launcher. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,40 h48 a4,4 0 0 1 4,4 v20 a4,4 0 0 1 -4,4 h-48 a4,4 0 0 1 -4,-4 v-20 a4,4 0 0 1 4,-4 z" />
+    <path
+        android:fillColor="#1B6B4A"
+        android:pathData="M26,47 h56 v6 h-56 z" />
+    <path
+        android:fillColor="#1B6B4A"
+        android:pathData="M31,58 h14 v4 h-14 z" />
+</vector>

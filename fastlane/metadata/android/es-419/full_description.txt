@@ -1,0 +1,19 @@
+Fime te dice cuánto debes de verdad en tus tarjetas de crédito, cuánto de eso es capital y cuánto son intereses, y qué te queda por pagar mes a mes.
+
+SIN INTERNET, LITERALMENTE
+Fime no pide el permiso de internet. No es una promesa: sin ese permiso Android bloquea cualquier conexión, así que tus movimientos no pueden salir del teléfono ni aunque alguien quisiera. No hay servidor, no hay cuenta, no hay registro.
+
+IMPORTA TU EXTRACTO
+Comparte el extracto con Fime desde WhatsApp, Gmail o el explorador de archivos y listo. Lee Excel, PDF y JSON, incluidos los PDF protegidos con contraseña. También puedes registrar movimientos a mano.
+
+QUÉ VAS A VER
+• El saldo real de cada tarjeta y cuánto cupo te queda
+• Tus compras a cuotas: cuántas van, cuántas faltan y cuánto pesa cada una este mes
+• La tabla de amortización de cada compra diferida, con capital e intereses separados
+• Un simulador para saber qué pasa si abonas de más o si difieres a más plazos
+• Fechas de corte y de pago para no llegar tarde
+
+SIN PUBLICIDAD Y SIN SEGUIMIENTO
+Nada de anuncios, analítica ni SDK de terceros. La base de datos vive en el almacenamiento privado de la app y se borra entera cuando desinstalas.
+
+Política de privacidad: https://www.echavarrias.com/projects/fime/privacidad

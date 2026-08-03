@@ -1,0 +1,313 @@
+package com.fime
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.fime.ui.Destino
+import com.fime.ui.FimeNavHost
+import com.fime.ui.amortizacion.AmortizacionViewModel
+import com.fime.ui.simulador.SimuladorScreen
+import com.fime.ui.simulador.SimuladorViewModel
+import com.fime.ui.cuentas.CuentasScreen
+import com.fime.ui.cuentas.CuentasViewModel
+import com.fime.ui.cuentas.InstrumentoConSaldo
+import com.fime.ui.amortizacion.ContrasenaPdfDialog
+import com.fime.ui.amortizacion.ElegirTarjetaDialog
+import com.fime.ui.detalle.DetalleInstrumentoScreen
+import com.fime.ui.detalle.EditarInstrumentoDialog
+import com.fime.ui.pagos.AsignarPagosScreen
+import com.fime.ui.registro.RegistroManualSheet
+import com.fime.ui.theme.FimeTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** Ambos permisos son necesarios: uno para recibir en vivo y otro para leer el histórico. */
+private val PERMISOS_SMS = arrayOf(
+    Manifest.permission.RECEIVE_SMS,
+    Manifest.permission.READ_SMS,
+)
+
+/**
+ * Tipos MIME de Excel. Se aceptan varios porque el proveedor de archivos no
+ * siempre reporta el mismo para un .xlsx.
+ */
+private val TIPOS_EXCEL = arrayOf(
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel",
+    "application/json",
+    "text/json",
+    "application/pdf",
+    "application/octet-stream",
+)
+
+class MainActivity : ComponentActivity() {
+
+    /**
+     * Archivo que llegó por "Compartir" desde otra app (WhatsApp, Gmail, Archivos).
+     * Se guarda aquí porque el intent puede llegar antes de que exista la UI.
+     */
+    private val extractoCompartido = MutableStateFlow<List<Uri>>(emptyList())
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val container = (application as FimeApp).container
+        extractoCompartido.value = extraerUris(intent)
+
+        setContent {
+            FimeTheme {
+                val cuentasVm: CuentasViewModel = viewModel(
+                    factory = CuentasViewModel.factory(container),
+                )
+                val amortizacionVm: AmortizacionViewModel = viewModel(
+                    factory = AmortizacionViewModel.factory(container),
+                )
+                val simuladorVm: SimuladorViewModel = viewModel(
+                    factory = SimuladorViewModel.factory(container),
+                )
+
+                val estadoCuentas by cuentasVm.estado.collectAsStateWithLifecycle()
+                val estadoAmortizacion by amortizacionVm.estado.collectAsStateWithLifecycle()
+                val estadoSimulador by simuladorVm.estado.collectAsStateWithLifecycle()
+                val compartido by extractoCompartido.collectAsStateWithLifecycle()
+
+                val context = LocalContext.current
+                var mostrarRegistro by remember { mutableStateOf(false) }
+                var destino by remember { mutableStateOf(Destino.CUENTAS) }
+                var detalleDe by remember { mutableStateOf<Long?>(null) }
+                var editando by remember { mutableStateOf(false) }
+
+                // Un extracto compartido se importa solo y lleva a Amortización,
+                // que es donde el usuario va a ver el efecto.
+                LaunchedEffect(compartido) {
+                    if (compartido.isNotEmpty()) {
+                        // WhatsApp puede compartir varios archivos de una vez.
+                        compartido.forEach { amortizacionVm.importarExtracto(context, it) }
+                        destino = Destino.AMORTIZACION
+                        extractoCompartido.value = emptyList()
+                    }
+                }
+
+                // Selector de archivos del sistema: no requiere permiso de almacenamiento.
+                val selectorExtracto = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocument(),
+                ) { uri ->
+                    uri?.let { amortizacionVm.importarExtracto(context, it) }
+                }
+
+                val seleccionado: InstrumentoConSaldo? = detalleDe?.let { id ->
+                    estadoCuentas.instrumentos.firstOrNull { it.instrumento.id == id }
+                }
+                val pagosPorAsignar = estadoAmortizacion.pagosPorAsignar
+
+                // Un solo `when` decide qué pantalla se compone.
+                //
+                // Antes cada pantalla a pantalla completa se resolvía con un
+                // `return@FimeTheme`, pero el bloque de asignar pagos quedó DESPUÉS
+                // del nav host: para cuando se ejecutaba el return, el nav host ya
+                // se había compuesto y las dos pantallas quedaban superpuestas.
+                // Con `when` solo una rama puede ejecutarse.
+                when {
+                    pagosPorAsignar != null -> AsignarPagosScreen(
+                        pagos = pagosPorAsignar.pagos,
+                        izquierda = pagosPorAsignar.tarjetas[0],
+                        derecha = pagosPorAsignar.tarjetas[1],
+                        onAsignar = amortizacionVm::asignarPago,
+                        onTerminar = amortizacionVm::terminarAsignacion,
+                    )
+
+                    seleccionado != null -> {
+                        DetalleInstrumentoScreen(
+                            item = seleccionado,
+                            movimientos = estadoCuentas.movimientos,
+                            onVolver = { detalleDe = null },
+                            onEditar = { editando = true },
+                            onLimpiarDatos = {
+                                cuentasVm.limpiarDatos(seleccionado.instrumento)
+                            },
+                            onEliminar = {
+                                // Se sale del detalle: el producto deja de existir.
+                                cuentasVm.eliminarInstrumento(seleccionado.instrumento)
+                                detalleDe = null
+                            },
+                        )
+
+                        if (editando) {
+                            EditarInstrumentoDialog(
+                                instrumento = seleccionado.instrumento,
+                                onCerrar = { editando = false },
+                                onGuardar = { alias, colorIndex, tasa ->
+                                    cuentasVm.personalizar(
+                                        seleccionado.instrumento,
+                                        alias,
+                                        colorIndex,
+                                        tasa,
+                                    )
+                                    editando = false
+                                },
+                            )
+                        }
+                    }
+
+                    else -> {
+                        ConPermisosSms { tienePermiso, pedirPermiso ->
+                            FimeNavHost(
+                                destino = destino,
+                                onDestino = { destino = it },
+                                contenidoCuentas = {
+                                    CuentasScreen(
+                                        estado = estadoCuentas,
+                                        tienePermiso = tienePermiso,
+                                        onPedirPermiso = pedirPermiso,
+                                        onAbrirDetalle = { detalleDe = it.instrumento.id },
+                                    )
+                                },
+                                contenidoAmortizacion = {
+                                    SimuladorScreen(
+                                        estado = estadoSimulador,
+                                        onSimulador = simuladorVm::cambiarSimulador,
+                                        onMonto = simuladorVm::cambiarMonto,
+                                        onCuotas = simuladorVm::cambiarCuotas,
+                                        onEstrategia = simuladorVm::cambiarEstrategia,
+                                        onModo = simuladorVm::cambiarModo,
+                                        onObligacion = simuladorVm::elegirObligacion,
+                                        onPlazo = simuladorVm::cambiarPlazo,
+                                        onIngreso = simuladorVm::cambiarIngreso,
+                                    )
+                                },
+                                onRegistroManual = { mostrarRegistro = true },
+                                importando = estadoAmortizacion.importando,
+                                mensaje = estadoAmortizacion.mensaje,
+                                onMensajeMostrado = amortizacionVm::descartarMensaje,
+                            )
+                        }
+
+                        // Los diálogos sí van encima de esta pantalla, a propósito.
+                        estadoAmortizacion.pdfProtegido?.let { pdf ->
+                            ContrasenaPdfDialog(
+                                nombreArchivo = pdf.nombreArchivo,
+                                intentoFallido = pdf.intentoFallido,
+                                onCancelar = amortizacionVm::cancelarPdfProtegido,
+                                onAbrir = amortizacionVm::abrirPdfConContrasena,
+                            )
+                        }
+
+                        estadoAmortizacion.seleccionPendiente?.let { pendiente ->
+                            ElegirTarjetaDialog(
+                                seleccion = pendiente,
+                                onElegir = amortizacionVm::confirmarTarjeta,
+                                onCancelar = amortizacionVm::cancelarSeleccion,
+                            )
+                        }
+
+                        if (mostrarRegistro) {
+                            RegistroManualSheet(
+                                // Incluye créditos: también se les abona a mano.
+                                instrumentos = estadoCuentas.instrumentos
+                                    .map { it.instrumento },
+                                onCerrar = { mostrarRegistro = false },
+                                onImportarArchivo = {
+                                    mostrarRegistro = false
+                                    selectorExtracto.launch(TIPOS_EXCEL)
+                                },
+                                onGuardar = { instrumentoId, tipo, valor, descripcion ->
+                                    cuentasVm.registrarManual(
+                                        instrumentoId,
+                                        tipo,
+                                        valor,
+                                        descripcion,
+                                    )
+                                    mostrarRegistro = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Llega cuando comparten un archivo con la app ya abierta. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractoCompartido.value = extraerUris(intent)
+    }
+
+    /**
+     * Saca el archivo del intent, venga por "Compartir" (SEND) o por abrirlo
+     * directamente desde el explorador (VIEW).
+     */
+    private fun extraerUris(intent: Intent?): List<Uri> = when (intent?.action) {
+        Intent.ACTION_SEND ->
+            listOfNotNull(
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            )
+
+        // WhatsApp permite seleccionar varios documentos y mandarlos juntos.
+        Intent.ACTION_SEND_MULTIPLE ->
+            IntentCompat.getParcelableArrayListExtra(
+                intent, Intent.EXTRA_STREAM, Uri::class.java,
+            ).orEmpty()
+
+        Intent.ACTION_VIEW -> listOfNotNull(intent.data)
+
+        else -> emptyList()
+    }
+}
+
+/**
+ * Envuelve la pantalla con el estado del permiso de SMS.
+ *
+ * El permiso se pide solo cuando el usuario lo pulsa, no al abrir la app: el
+ * diálogo del sistema tiene más sentido después de leer para qué se usa.
+ *
+ * En el sabor "play" los permisos ni siquiera están en el manifiesto, así que
+ * pedirlos devolvería denegado al instante y dejaría un botón muerto en pantalla.
+ * Por eso ahí se corta antes: `pedir` no hace nada y la UI se dibuja sin SMS.
+ */
+@Composable
+private fun ConPermisosSms(
+    contenido: @Composable (tienePermiso: Boolean, pedir: () -> Unit) -> Unit,
+) {
+    if (!BuildConfig.SMS_HABILITADO) {
+        contenido(false) {}
+        return
+    }
+
+    val context = LocalContext.current
+
+    var tienePermiso by remember {
+        mutableStateOf(
+            PERMISOS_SMS.all {
+                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+            }
+        )
+    }
+
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { resultados ->
+        tienePermiso = resultados.values.all { it }
+    }
+
+    contenido(tienePermiso) { launcher.launch(PERMISOS_SMS) }
+}

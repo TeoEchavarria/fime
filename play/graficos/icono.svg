@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Fuente del icono de 512x512 que pide Play Console.
+
+  El viewBox recorta el centro 72x72 del icono adaptativo (que mide 108x108 con
+  18 de sangrado a cada lado), que es justamente lo que el launcher deja ver con
+  máscara cuadrada. Así el icono de la tienda y el del teléfono son el mismo
+  dibujo. Los trazados están copiados de res/drawable/ic_launcher_foreground.xml:
+  si cambia uno hay que cambiar el otro.
+
+  Regenerar:  ./play/graficos/generar.sh
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72" width="512" height="512">
+  <rect x="18" y="18" width="72" height="72" fill="#1B6B4A"/>
+  <path fill="#FFFFFF" d="M30,40 h48 a4,4 0 0 1 4,4 v20 a4,4 0 0 1 -4,4 h-48 a4,4 0 0 1 -4,-4 v-20 a4,4 0 0 1 4,-4 z"/>
+  <path fill="#1B6B4A" d="M26,47 h56 v6 h-56 z"/>
+  <path fill="#1B6B4A" d="M31,58 h14 v4 h-14 z"/>
+</svg>

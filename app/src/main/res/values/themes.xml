@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- El color real lo aplica Compose (FimeTheme); este tema solo cubre el arranque. -->
+    <style name="Theme.Fime" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

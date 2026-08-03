@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Sabor "full": la versión que se instala por APK a mano, con captura automática
+    de los SMS del banco.
+
+    Esto NO se puede subir a Google Play. La política de permisos de SMS sólo los
+    concede al gestor de SMS por defecto y a unos pocos casos concretos, entre los
+    que no está leer los mensajes del banco para registrar gastos; la solicitud de
+    excepción se rechaza. El sabor "play" existe justamente para salir sin esto.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+
+    <application>
+
+        <!-- Fase 2: receptor de SMS entrantes del banco -->
+        <receiver
+            android:name=".sms.SmsBroadcastReceiver"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter android:priority="999">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+
+    </application>
+
+</manifest>

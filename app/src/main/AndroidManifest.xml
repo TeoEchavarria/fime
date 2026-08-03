@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+        PRIVACIDAD POR DISEÑO: esta app NO declara android.permission.INTERNET.
+        Sin ese permiso el sistema operativo bloquea cualquier salida de red,
+        así que los datos financieros no pueden abandonar el teléfono.
+        NO AGREGAR el permiso de INTERNET.
+    -->
+
+    <!--
+        Los permisos de SMS NO se declaran aquí: viven en src/full/AndroidManifest.xml
+        porque Google Play los rechaza para este caso de uso. El sabor "play" que se
+        sube a la tienda tiene que salir sin ellos. Ver PUBLICACION.md.
+    -->
+
+    <application
+        android:name=".FimeApp"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Fime">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.Fime">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!--
+                Hace que Fime aparezca al compartir una hoja de cálculo desde
+                WhatsApp, Gmail o el explorador de archivos.
+
+                Se listan solo los tipos MIME de Excel a propósito: incluir
+                application/octet-stream haría que Fime saliera en el menú de
+                compartir de casi cualquier archivo.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/vnd.ms-excel" />
+                <data android:mimeType="application/x-excel" />
+                <data android:mimeType="application/excel" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="text/json" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+
+            <!--
+                Abrir el archivo ("Abrir con"), que es lo que usa WhatsApp al
+                tocar un documento. Va aparte del filtro de compartir: son
+                acciones distintas, y tener el PDF solo en SEND hacía que Fime
+                apareciera al compartir pero no al abrir.
+
+                Debe listar los mismos tipos que el filtro de arriba.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/vnd.ms-excel" />
+                <data android:mimeType="application/x-excel" />
+                <data android:mimeType="application/excel" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="text/json" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
+
+    </application>
+
+</manifest>

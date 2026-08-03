@@ -1,0 +1,61 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+
+# IPs locales del dispositivo (no versionar)
+config/ips.env
+
+# Firma de release: la contraseña del keystore y el keystore mismo. Si esto se
+# filtra, cualquiera puede publicar una actualización falsa de Fime.
+keystore.properties*
+!keystore.properties.example
+*.jks
+*.keystore
+# Credenciales de la API de Play Console usadas por el workflow de release
+play-service-account.json
+
+# Extractos reales usados en tests: contienen datos personales, NO versionar
+app/src/androidTest/assets/*.xlsx
+
+# Exports de movimientos reales: datos personales
+app/src/test/resources/*.xlsx
+
+# Respuestas JSON del banco: nombre, cuenta y tokens cifrados de tarjetas
+example.json
+*.bancolombia.json
+
+# Extractos en PDF con datos personales
+app/src/test/resources/*.pdf
+
+# Fixtures con datos reales
+app/src/androidTest/assets/*
+
+# Tests de calibración contra extractos reales: asertan cifras exactas de las
+# cuentas de su dueño y los nombres de fixture llevan los últimos dígitos.
+# Se quedan en disco y siguen corriendo en local; no se publican.
+app/src/test/java/com/fime/domain/DeduplicadorOrdinalTest.kt
+app/src/test/java/com/fime/domain/ReconstruccionPortafolioTest.kt
+app/src/test/java/com/fime/domain/ValidacionesTest.kt
+app/src/test/java/com/fime/importer/CreditoStatementParserTest.kt
+app/src/test/java/com/fime/importer/CuentaAhorrosParserTest.kt
+app/src/test/java/com/fime/importer/JsonBancolombiaParserTest.kt
+app/src/test/java/com/fime/importer/MovimientosCuentaParserTest.kt
+app/src/test/java/com/fime/importer/MovimientosExportTest.kt
+app/src/test/java/com/fime/importer/MovimientosParserTest.kt
+app/src/test/java/com/fime/importer/PdfDecryptorTest.kt
+app/src/test/java/com/fime/importer/PdfExtractoAhorrosTest.kt
+app/src/test/java/com/fime/importer/SignosMovimientosTest.kt
+app/src/test/java/com/fime/importer/StatementImporterMapeoTest.kt
+app/src/test/java/com/fime/importer/XlsxStatementParserTest.kt
+app/src/androidTest/java/com/fime/importer/ImportacionRealTest.kt
+
+# Configuración local de Claude Code: rutas del equipo y serial del dispositivo.
+.claude/settings.local.json

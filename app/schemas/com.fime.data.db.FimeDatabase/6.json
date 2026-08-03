@@ -1,0 +1,635 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 6,
+    "identityHash": "c25faf41a33d14eceb44e0103b319481",
+    "entities": [
+      {
+        "tableName": "instrumento",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `tipo` TEXT NOT NULL, `alias` TEXT NOT NULL, `last4` TEXT NOT NULL, `emisor` TEXT NOT NULL, `moneda` TEXT NOT NULL, `activa` INTEGER NOT NULL, `pendienteDeNombrar` INTEGER NOT NULL, `colorIndex` INTEGER, `esPredeterminada` INTEGER NOT NULL, `cupoTotal` REAL, `tasaMensual` REAL, `tasaEfectivaAnual` REAL, `saldoInicial` REAL, `valorInicial` REAL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "tipo",
+            "columnName": "tipo",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "alias",
+            "columnName": "alias",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "last4",
+            "columnName": "last4",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "emisor",
+            "columnName": "emisor",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "moneda",
+            "columnName": "moneda",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "activa",
+            "columnName": "activa",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pendienteDeNombrar",
+            "columnName": "pendienteDeNombrar",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "colorIndex",
+            "columnName": "colorIndex",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "esPredeterminada",
+            "columnName": "esPredeterminada",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cupoTotal",
+            "columnName": "cupoTotal",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "tasaMensual",
+            "columnName": "tasaMensual",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "tasaEfectivaAnual",
+            "columnName": "tasaEfectivaAnual",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "saldoInicial",
+            "columnName": "saldoInicial",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "valorInicial",
+            "columnName": "valorInicial",
+            "affinity": "REAL",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_instrumento_last4_tipo",
+            "unique": true,
+            "columnNames": [
+              "last4",
+              "tipo"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_instrumento_last4_tipo` ON `${TABLE_NAME}` (`last4`, `tipo`)"
+          }
+        ],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "statement",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `instrumentoId` INTEGER NOT NULL, `periodoInicio` INTEGER NOT NULL, `periodoFin` INTEGER NOT NULL, `pagarAntesDe` INTEGER NOT NULL, `pagoMinimo` REAL NOT NULL, `pagoTotal` REAL NOT NULL, `saldoAnterior` REAL NOT NULL, `comprasDelMes` REAL NOT NULL, `interesesCorrientes` REAL NOT NULL, `interesesMora` REAL NOT NULL, `otrosCargos` REAL NOT NULL, `pagosAbonos` REAL NOT NULL, `cupoDisponible` REAL, `fuente` TEXT NOT NULL, `archivoOrigen` TEXT, `saldoTotal` REAL, `saldoCapital` REAL, `cuotaNumero` INTEGER, FOREIGN KEY(`instrumentoId`) REFERENCES `instrumento`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "instrumentoId",
+            "columnName": "instrumentoId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "periodoInicio",
+            "columnName": "periodoInicio",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "periodoFin",
+            "columnName": "periodoFin",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pagarAntesDe",
+            "columnName": "pagarAntesDe",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pagoMinimo",
+            "columnName": "pagoMinimo",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pagoTotal",
+            "columnName": "pagoTotal",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "saldoAnterior",
+            "columnName": "saldoAnterior",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "comprasDelMes",
+            "columnName": "comprasDelMes",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "interesesCorrientes",
+            "columnName": "interesesCorrientes",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "interesesMora",
+            "columnName": "interesesMora",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "otrosCargos",
+            "columnName": "otrosCargos",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pagosAbonos",
+            "columnName": "pagosAbonos",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cupoDisponible",
+            "columnName": "cupoDisponible",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "fuente",
+            "columnName": "fuente",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "archivoOrigen",
+            "columnName": "archivoOrigen",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "saldoTotal",
+            "columnName": "saldoTotal",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "saldoCapital",
+            "columnName": "saldoCapital",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "cuotaNumero",
+            "columnName": "cuotaNumero",
+            "affinity": "INTEGER",
+            "notNull": false
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_statement_instrumentoId",
+            "unique": false,
+            "columnNames": [
+              "instrumentoId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_statement_instrumentoId` ON `${TABLE_NAME}` (`instrumentoId`)"
+          },
+          {
+            "name": "index_statement_instrumentoId_periodoFin",
+            "unique": true,
+            "columnNames": [
+              "instrumentoId",
+              "periodoFin"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_statement_instrumentoId_periodoFin` ON `${TABLE_NAME}` (`instrumentoId`, `periodoFin`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "instrumento",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "instrumentoId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "movimiento",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `instrumentoId` INTEGER NOT NULL, `statementId` INTEGER, `tipo` TEXT NOT NULL, `fechaHora` INTEGER NOT NULL, `valor` REAL NOT NULL, `moneda` TEXT NOT NULL, `contraparte` TEXT NOT NULL, `numeroAutorizacion` TEXT, `cuotaActual` INTEGER, `cuotaTotal` INTEGER, `valorCuota` REAL, `interesMensual` REAL, `interesAnual` REAL, `saldoPendiente` REAL, `fuente` TEXT NOT NULL, `rawSms` TEXT, `huellaDedup` TEXT NOT NULL, `conciliado` INTEGER NOT NULL, FOREIGN KEY(`instrumentoId`) REFERENCES `instrumento`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`statementId`) REFERENCES `statement`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "instrumentoId",
+            "columnName": "instrumentoId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "statementId",
+            "columnName": "statementId",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "tipo",
+            "columnName": "tipo",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fechaHora",
+            "columnName": "fechaHora",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "valor",
+            "columnName": "valor",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "moneda",
+            "columnName": "moneda",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "contraparte",
+            "columnName": "contraparte",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "numeroAutorizacion",
+            "columnName": "numeroAutorizacion",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "cuotaActual",
+            "columnName": "cuotaActual",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "cuotaTotal",
+            "columnName": "cuotaTotal",
+            "affinity": "INTEGER",
+            "notNull": false
+          },
+          {
+            "fieldPath": "valorCuota",
+            "columnName": "valorCuota",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "interesMensual",
+            "columnName": "interesMensual",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "interesAnual",
+            "columnName": "interesAnual",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "saldoPendiente",
+            "columnName": "saldoPendiente",
+            "affinity": "REAL",
+            "notNull": false
+          },
+          {
+            "fieldPath": "fuente",
+            "columnName": "fuente",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rawSms",
+            "columnName": "rawSms",
+            "affinity": "TEXT",
+            "notNull": false
+          },
+          {
+            "fieldPath": "huellaDedup",
+            "columnName": "huellaDedup",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conciliado",
+            "columnName": "conciliado",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_movimiento_instrumentoId",
+            "unique": false,
+            "columnNames": [
+              "instrumentoId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_movimiento_instrumentoId` ON `${TABLE_NAME}` (`instrumentoId`)"
+          },
+          {
+            "name": "index_movimiento_statementId",
+            "unique": false,
+            "columnNames": [
+              "statementId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_movimiento_statementId` ON `${TABLE_NAME}` (`statementId`)"
+          },
+          {
+            "name": "index_movimiento_fechaHora",
+            "unique": false,
+            "columnNames": [
+              "fechaHora"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_movimiento_fechaHora` ON `${TABLE_NAME}` (`fechaHora`)"
+          },
+          {
+            "name": "index_movimiento_huellaDedup",
+            "unique": true,
+            "columnNames": [
+              "huellaDedup"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_movimiento_huellaDedup` ON `${TABLE_NAME}` (`huellaDedup`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "instrumento",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "instrumentoId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          },
+          {
+            "table": "statement",
+            "onDelete": "SET NULL",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "statementId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "payment_scenario",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `instrumentoId` INTEGER NOT NULL, `nombre` TEXT NOT NULL, `montoMensual` REAL NOT NULL, `fechaCreacion` INTEGER NOT NULL, FOREIGN KEY(`instrumentoId`) REFERENCES `instrumento`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "instrumentoId",
+            "columnName": "instrumentoId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nombre",
+            "columnName": "nombre",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "montoMensual",
+            "columnName": "montoMensual",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fechaCreacion",
+            "columnName": "fechaCreacion",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_payment_scenario_instrumentoId",
+            "unique": false,
+            "columnNames": [
+              "instrumentoId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_payment_scenario_instrumentoId` ON `${TABLE_NAME}` (`instrumentoId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "instrumento",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "instrumentoId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "sms_no_reconocido",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `remitente` TEXT NOT NULL, `cuerpo` TEXT NOT NULL, `recibidoEn` INTEGER NOT NULL, `resuelto` INTEGER NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remitente",
+            "columnName": "remitente",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cuerpo",
+            "columnName": "cuerpo",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recibidoEn",
+            "columnName": "recibidoEn",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "resuelto",
+            "columnName": "resuelto",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [],
+        "foreignKeys": []
+      },
+      {
+        "tableName": "regla_concepto",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`concepto` TEXT NOT NULL, `instrumentoId` INTEGER NOT NULL, PRIMARY KEY(`concepto`), FOREIGN KEY(`instrumentoId`) REFERENCES `instrumento`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "concepto",
+            "columnName": "concepto",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "instrumentoId",
+            "columnName": "instrumentoId",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "concepto"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_regla_concepto_instrumentoId",
+            "unique": false,
+            "columnNames": [
+              "instrumentoId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_regla_concepto_instrumentoId` ON `${TABLE_NAME}` (`instrumentoId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "instrumento",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "instrumentoId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      }
+    ],
+    "views": [],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c25faf41a33d14eceb44e0103b319481')"
+    ]
+  }
+}
