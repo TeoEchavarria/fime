@@ -28,9 +28,14 @@ import com.fime.ui.simulador.SimuladorScreen
 import com.fime.ui.simulador.SimuladorViewModel
 import com.fime.ui.cuentas.CuentasScreen
 import com.fime.ui.cuentas.CuentasViewModel
+import com.fime.ui.cuentas.DetalleDeudaSheet
 import com.fime.ui.cuentas.InstrumentoConSaldo
+import com.fime.domain.simulador.DetalleObligacion
 import com.fime.ui.amortizacion.ContrasenaPdfDialog
 import com.fime.ui.amortizacion.ElegirTarjetaDialog
+import com.fime.ui.categorias.GestionCategoriasSheet
+import com.fime.ui.categorias.ObjetoACategorizar
+import com.fime.ui.categorias.SelectorCategoriaSheet
 import com.fime.ui.detalle.DetalleInstrumentoScreen
 import com.fime.ui.detalle.EditarInstrumentoDialog
 import com.fime.ui.pagos.AsignarPagosScreen
@@ -94,6 +99,9 @@ class MainActivity : ComponentActivity() {
                 var destino by remember { mutableStateOf(Destino.CUENTAS) }
                 var detalleDe by remember { mutableStateOf<Long?>(null) }
                 var editando by remember { mutableStateOf(false) }
+                var categorizando by remember { mutableStateOf<ObjetoACategorizar?>(null) }
+                var gestionandoCategorias by remember { mutableStateOf(false) }
+                var deudaAbierta by remember { mutableStateOf<Long?>(null) }
 
                 // Un extracto compartido se importa solo y lleva a Amortización,
                 // que es donde el usuario va a ver el efecto.
@@ -138,8 +146,16 @@ class MainActivity : ComponentActivity() {
                         DetalleInstrumentoScreen(
                             item = seleccionado,
                             movimientos = estadoCuentas.movimientos,
+                            cuentas = estadoCuentas.cuentas.map { it.instrumento },
                             onVolver = { detalleDe = null },
                             onEditar = { editando = true },
+                            onRegistrarPago = { valor, origen ->
+                                cuentasVm.registrarPago(
+                                    destino = seleccionado.instrumento,
+                                    valor = valor,
+                                    origen = origen,
+                                )
+                            },
                             onLimpiarDatos = {
                                 cuentasVm.limpiarDatos(seleccionado.instrumento)
                             },
@@ -178,6 +194,14 @@ class MainActivity : ComponentActivity() {
                                         tienePermiso = tienePermiso,
                                         onPedirPermiso = pedirPermiso,
                                         onAbrirDetalle = { detalleDe = it.instrumento.id },
+                                        onVista = cuentasVm::cambiarVista,
+                                        onMoverMes = cuentasVm::moverMes,
+                                        onMesActual = cuentasVm::volverAlMesActual,
+                                        onRecategorizar = { categorizando = it },
+                                        onAbrirDeuda = { deudaAbierta = it },
+                                        onGestionarCategorias = {
+                                            gestionandoCategorias = true
+                                        },
                                     )
                                 },
                                 contenidoAmortizacion = {
@@ -218,23 +242,96 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
+                        // Se busca por id contra el portafolio vivo: la hoja tiene
+                        // que seguir al dato si llega un SMS mientras está abierta,
+                        // no quedarse con la copia que se dibujó al abrirla.
+                        deudaAbierta
+                            ?.let { id ->
+                                estadoCuentas.resumen.snapshot.obligaciones
+                                    .firstOrNull { it.id == id }
+                            }
+                            ?.let { obligacion ->
+                                DetalleDeudaSheet(
+                                    detalle = DetalleObligacion(obligacion),
+                                    categoria = estadoCuentas.categoria(obligacion.categoriaId),
+                                    onCerrar = { deudaAbierta = null },
+                                    onCambiarCategoria = {
+                                        val movimiento = estadoCuentas.movimientos
+                                            .firstOrNull { it.id == obligacion.id }
+                                        categorizando = ObjetoACategorizar.Compra(
+                                            movimientoId = obligacion.id,
+                                            comercio = movimiento?.contraparte
+                                                ?: obligacion.descripcion,
+                                            categoriaActual = obligacion.categoriaId,
+                                        )
+                                    },
+                                )
+                            }
+
+                        categorizando?.let { objeto ->
+                            SelectorCategoriaSheet(
+                                objeto = objeto,
+                                categorias = estadoCuentas.categorias,
+                                onCerrar = { categorizando = null },
+                                onElegir = { categoriaId, recordarComercio ->
+                                    when (objeto) {
+                                        is ObjetoACategorizar.Compra -> cuentasVm.recategorizar(
+                                            movimientoId = objeto.movimientoId,
+                                            comercio = objeto.comercio,
+                                            categoriaId = categoriaId,
+                                            recordarComercio = recordarComercio,
+                                        )
+
+                                        is ObjetoACategorizar.Producto -> {
+                                            estadoCuentas.instrumentos
+                                                .firstOrNull {
+                                                    it.instrumento.id == objeto.instrumentoId
+                                                }
+                                                ?.let {
+                                                    cuentasVm.categorizarProducto(
+                                                        it.instrumento,
+                                                        categoriaId,
+                                                    )
+                                                }
+                                        }
+                                    }
+                                },
+                                onCrearCategoria = cuentasVm::crearCategoria,
+                            )
+                        }
+
+                        if (gestionandoCategorias) {
+                            GestionCategoriasSheet(
+                                categorias = estadoCuentas.categorias,
+                                onCerrar = { gestionandoCategorias = false },
+                                onCrear = cuentasVm::crearCategoria,
+                                onEliminar = cuentasVm::eliminarCategoria,
+                            )
+                        }
+
                         if (mostrarRegistro) {
                             RegistroManualSheet(
                                 // Incluye créditos: también se les abona a mano.
                                 instrumentos = estadoCuentas.instrumentos
                                     .map { it.instrumento },
+                                categorias = estadoCuentas.categorias,
                                 onCerrar = { mostrarRegistro = false },
                                 onImportarArchivo = {
                                     mostrarRegistro = false
                                     selectorExtracto.launch(TIPOS_EXCEL)
                                 },
-                                onGuardar = { instrumentoId, tipo, valor, descripcion ->
+                                onGuardar = { instrumentoId, tipo, valor, descripcion, categoria ->
                                     cuentasVm.registrarManual(
-                                        instrumentoId,
-                                        tipo,
-                                        valor,
-                                        descripcion,
+                                        instrumentoId = instrumentoId,
+                                        tipo = tipo,
+                                        valor = valor,
+                                        descripcion = descripcion,
+                                        categoriaId = categoria,
                                     )
+                                    mostrarRegistro = false
+                                },
+                                onGuardarPago = { destino, valor, origen ->
+                                    cuentasVm.registrarPago(destino, valor, origen)
                                     mostrarRegistro = false
                                 },
                             )

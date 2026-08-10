@@ -88,6 +88,24 @@ class SmsParserTest {
         assertEquals(-1, SmsParser.parse(smsCuenta)!!.tipo.signo)
     }
 
+    // El mismo formato pero con la cuenta de origen sin asterisco. Es la variante
+    // que el banco empezó a mandar y que antes acababa en la bandeja.
+    private val smsCuentaSinAsterisco =
+        "Bancolombia: Transferiste \$6,200.00 desde tu cuenta 7462 a la cuenta " +
+            "*3116169570 el 03/08/2026 a las 18:13. ¿Dudas? Llamanos al " +
+            "018000931987. Estamos cerca."
+
+    @Test
+    fun `transferencia con la cuenta de origen sin asterisco`() {
+        val m = SmsParser.parse(smsCuentaSinAsterisco)!!
+        assertEquals(TipoMovimiento.TRANSFERENCIA_SALIDA, m.tipo)
+        assertEquals(TipoInstrumento.CUENTA, m.tipoInstrumento)
+        assertEquals("7462", m.last4)
+        assertEquals(6200.0, m.valor, 0.001)
+        assertEquals("Cuenta *3116169570", m.contraparte)
+        assertEquals(epoch("2026-08-03T18:13"), m.fechaHora)
+    }
+
     // --- Patrón D: transferencia entrante ---
 
     private val smsEntrante =

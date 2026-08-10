@@ -133,6 +133,16 @@ interface MovimientoDao {
     @Update
     suspend fun actualizar(movimiento: Movimiento)
 
+    /**
+     * Marca en qué se fue esta compra.
+     *
+     * Va por id y no por entidad completa para no arrastrar el resto de la fila:
+     * la pantalla que recategoriza solo conoce la compra dibujada, que puede
+     * haber quedado atrás de lo guardado.
+     */
+    @Query("UPDATE movimiento SET categoriaId = :categoriaId WHERE id = :id")
+    suspend fun asignarCategoria(id: Long, categoriaId: Long)
+
     @Delete
     suspend fun eliminar(movimiento: Movimiento)
 

@@ -39,6 +39,8 @@ data class Obligacion(
     val esquema: EsquemaAmortizacion = EsquemaAmortizacion.CAPITAL_CONSTANTE,
     /** Plazo pactado al comprar. Null cuando el origen no lo dice. */
     val cuotasTotales: Int? = null,
+    /** En qué se fue esta compra. Ver `Categorizador`. */
+    val categoriaId: Long = com.fime.data.db.entity.Categoria.VARIOS,
 ) {
     /** Capital que falta por pagar: `c · r`. */
     val saldoPendiente: Double get() = cuotaCapital * cuotasRestantes
@@ -94,6 +96,16 @@ data class CreditoFrances(
     val cuotaTotal: Double,
     val seguro: Double = 0.0,
     val otrosConceptos: Double = 0.0,
+    /**
+     * Categoría del crédito entero.
+     *
+     * Su cuota no viene de ningún comercio, así que el reparto no puede
+     * deducirla: un crédito de vehículo es Transporte y uno de libre inversión
+     * es Personal, y eso solo lo sabe el usuario. Sin decidir, cae en `Varios`.
+     */
+    val categoriaId: Long = com.fime.data.db.entity.Categoria.VARIOS,
+    /** Cuota que va corriendo según el extracto ("12" de 12/60). */
+    val cuotaActual: Int? = null,
 ) {
     /** Lo único que baja el capital. */
     val disponible: Double get() = cuotaTotal - seguro - otrosConceptos

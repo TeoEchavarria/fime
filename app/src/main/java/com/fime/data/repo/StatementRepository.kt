@@ -26,6 +26,9 @@ class StatementRepository(
 
     fun observarUltimos(): Flow<List<Statement>> = statementDao.observarUltimos()
 
+    /** Todos los cortes, que es lo que exige la vista mes a mes. */
+    fun observarTodos(): Flow<List<Statement>> = statementDao.observarTodos()
+
     fun observarInteresesPorInstrumento(): Flow<List<InteresesPorInstrumento>> =
         statementDao.observarInteresesPorInstrumento()
 

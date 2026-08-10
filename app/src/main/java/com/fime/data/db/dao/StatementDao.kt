@@ -61,6 +61,16 @@ interface StatementDao {
     )
     fun observarUltimos(): Flow<List<Statement>>
 
+    /**
+     * Todos los extractos importados.
+     *
+     * La vista mensual los necesita completos, no solo el último: para decir qué
+     * exigía el banco en marzo hay que tener el extracto de marzo, y
+     * [observarUltimos] solo devuelve el más reciente de cada producto.
+     */
+    @Query("SELECT * FROM statement ORDER BY periodoFin DESC")
+    fun observarTodos(): Flow<List<Statement>>
+
     /** Intereses acumulados por instrumento, para el total pagado. */
     @Query(
         """

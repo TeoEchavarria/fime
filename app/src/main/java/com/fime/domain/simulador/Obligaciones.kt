@@ -1,6 +1,7 @@
 package com.fime.domain.simulador
 
 import com.fime.data.db.entity.Movimiento
+import com.fime.domain.categorias.Categorizador
 
 /**
  * Deriva las obligaciones vivas de una tarjeta a partir de sus movimientos.
@@ -20,23 +21,47 @@ object Obligaciones {
      * @param tasaMensual tasa del producto, que se aplica a las diferidas.
      *   Las compras a una cuota van al 0 %: el banco no las financia.
      */
-    fun activas(movimientos: List<Movimiento>, tasaMensual: Double): List<Obligacion> =
-        movimientos.mapNotNull { m -> deMovimiento(m, tasaMensual) }
+    /**
+     * @param cuotasYaPagadas cuántas cuotas posteriores al extracto ya se
+     *   abonaron. Ver [deMovimiento].
+     */
+    fun activas(
+        movimientos: List<Movimiento>,
+        tasaMensual: Double,
+        categorizador: Categorizador = Categorizador(),
+        cuotasYaPagadas: Int = 0,
+    ): List<Obligacion> =
+        movimientos
+            .mapNotNull { m -> deMovimiento(m, tasaMensual, categorizador, cuotasYaPagadas) }
             // Primero la que más cuotas le faltan: es la que domina el plazo.
             .sortedByDescending { it.saldoPendiente }
 
     /**
+     * @param cuotasYaPagadas cuotas que el extracto todavía muestra como
+     *   pendientes pero que ya se pagaron.
+     *
+     *   El extracto congela `cuotaActual` en el corte: si el corte se pagó
+     *   después, esa cuota ya no se debe. Sin descontarla, el capital pendiente
+     *   de la Gold daba $4.849.179 contra un saldo derivado de $4.291.667 —más
+     *   deuda en cuotas que deuda total—, la diferencia se recortaba a cero y
+     *   las compras sin facturar desaparecían del plan.
+     *
      * @return null si el movimiento no es una compra diferida viva: sin plan de
      *   cuotas, a una sola cuota, o ya terminada de pagar.
      */
-    fun deMovimiento(m: Movimiento, tasaMensual: Double): Obligacion? {
+    fun deMovimiento(
+        m: Movimiento,
+        tasaMensual: Double,
+        categorizador: Categorizador = Categorizador(),
+        cuotasYaPagadas: Int = 0,
+    ): Obligacion? {
         val total = m.cuotaTotal ?: return null
         val actual = m.cuotaActual ?: return null
         val cuota = m.valorCuota ?: return null
 
         if (total <= 1) return null
 
-        val restantes = total - actual + 1
+        val restantes = total - actual + 1 - cuotasYaPagadas
         if (restantes <= 0) return null
 
         return Obligacion(
@@ -48,6 +73,7 @@ object Obligaciones {
             cuotasRestantes = restantes,
             tasaMensual = tasaMensual,
             cuotasTotales = total,
+            categoriaId = categorizador.de(m),
         )
     }
 

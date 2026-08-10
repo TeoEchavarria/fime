@@ -97,6 +97,8 @@ Relaciones: `Instrumento 1—N Statement`, `Instrumento 1—N Movimiento`, `Stat
 
   Monto capturado como `(COP|\$)?([\d.,]+)` y pasado por el **normalizador** (maneja
   `COP5.600,00`, `$5,000.00` y `$4,500`). Fecha admite año de 2 o 4 dígitos (`28/07/26` y `27/07/2026`).
+  La **cuenta propia** llega con asterisco y sin él (`tu cuenta *1234` y `tu cuenta 7462`),
+  así que en los patrones B, C y D es opcional; la cuenta **destino** siempre lo trae.
 
 - Empareja el `last4` con un `Instrumento` existente (tarjeta o cuenta); si no existe, lo crea
   automáticamente en estado "pendiente de nombrar".
@@ -148,7 +150,43 @@ Motor de cálculo puro (Kotlin, testeable sin Android):
 | **3** | ✅ hecho | Import xlsx | `XlsxReader` propio (ZIP+SAX) + parser Bancolombia + de-dup |
 | **4** | ✅ hecho | Dashboard | Menú inferior, pantalla Cuentas con colores por instrumento, registro manual |
 | **5** | ✅ hecho | Amortización | `AmortizationEngine` + tests + simulador de escenarios |
-| **6** | ⬜ siguiente | Pulido | Editar/borrar, renombrar instrumentos, bandeja de no reconocidos, respaldo local |
+| **6** | ✅ hecho | Vista mensual | Pestañas Mes/Global, navegación mes a mes, desglose por producto hasta cada cuota, categorías de gasto |
+| **7** | ⬜ siguiente | Pulido | Editar/borrar, renombrar instrumentos, bandeja de no reconocidos, respaldo local |
+
+### 4.5 Vista mensual y categorías (feature #5)
+
+La pantalla principal tiene dos vistas: **Mes** (la de arranque) y **Global** (la que había).
+
+**Mes** se desplaza 24 meses atrás y 36 adelante. Pasado y futuro salen de la **misma
+fórmula**, no de dos motores: en una compra diferida el capital de la cuota es constante,
+así que a `d` meses de hoy le quedan `r − d` cuotas, su saldo es `capital · (r − d)` y su
+interés `tasa · saldo`. El crédito francés recorre la recurrencia, que es invertible:
+`S(t−1) = (S(t) + D) / (1 + i)`.
+
+Cada producto se despliega hasta la compra concreta ("HOMECENTER · cuota 6 de 12 ·
+$2.482 de interés"), que es lo que hace verificable el total del mes.
+
+**Categorías**: Personal, Alimentación, Transporte y Varios vienen creadas; el usuario
+puede añadir las suyas. La categoría de una compra se decide, en este orden, por lo
+marcado en esa compra, por la regla de su comercio, por el diccionario local de comercios
+frecuentes y, si nada la explica, por `Varios`. Corregir una compra guarda la regla del
+comercio, así que las otras cincuenta filas de ese sitio se acomodan solas.
+
+### Nota financiera: el mínimo del banco no es la suma de las cuotas
+
+En la Gold, el extracto exige un mínimo de **$2.511.457** mientras que las 19 cuotas
+diferidas suman **$1.053.909**. La diferencia son las **compras a una cuota**
+($1.457.545), que el corte cobra completas. Por eso, cuando un mes tiene extracto, las
+tres líneas del desglose (capital, intereses, cargos) salen del extracto y no del modelo:
+mezclarlos daba un titular de $3.393.106 sobre unas líneas que sumaban $1.974.275.
+
+### Nota financiera: un abono cuenta contra el corte que paga
+
+Los extractos que cortaron el 15 de julio vencían el **3 de agosto** y se pagaron el 30 y
+31 de julio. Imputar el abono por la fecha del movimiento dejaba julio "al día" sin deber
+nada y agosto pidiendo $2.9 M ya pagados. Un abono se imputa al primer corte ya emitido
+(`periodoFin ≤ pago`) y aún no vencido (`pagarAntesDe ≥ pago`); sin corte que encaje,
+manda la fecha del movimiento.
 
 ### Nota técnica: por qué el lector de `.xlsx` es propio
 

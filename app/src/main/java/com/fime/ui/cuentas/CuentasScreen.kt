@@ -14,18 +14,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,6 +46,7 @@ import com.fime.data.db.entity.TipoMovimiento
 import com.fime.domain.Confianza
 import com.fime.domain.simulador.Portafolio
 import com.fime.ui.TarjetaBorde
+import com.fime.ui.categorias.ObjetoACategorizar
 import com.fime.ui.colorDe
 import com.fime.ui.colorDeInstrumento
 import com.fime.ui.comoPesos
@@ -60,10 +63,20 @@ fun CuentasScreen(
     tienePermiso: Boolean,
     onPedirPermiso: () -> Unit,
     onAbrirDetalle: (InstrumentoConSaldo) -> Unit,
+    onVista: (Vista) -> Unit = {},
+    onMoverMes: (Int) -> Unit = {},
+    onMesActual: () -> Unit = {},
+    onRecategorizar: (ObjetoACategorizar) -> Unit = {},
+    onAbrirDeuda: (obligacionId: Long) -> Unit = {},
+    onGestionarCategorias: () -> Unit = {},
 ) {
     // Los movimientos arrancan ocultos: el dato que importa al abrir la app es
     // cuánto se debe, no el detalle de cada compra.
     var mostrarMovimientos by remember { mutableStateOf(false) }
+
+    // Qué producto está desplegado dentro del mes. Solo uno a la vez: con todos
+    // abiertos la pantalla vuelve a ser una lista de cifras sin jerarquía.
+    var abierto by remember { mutableStateOf<Long?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -76,47 +89,185 @@ fun CuentasScreen(
             item { TarjetaPermiso(onPedirPermiso) }
         }
 
-        item { ResumenGeneral(estado.resumen) }
+        item { SelectorVista(estado.vista, onVista) }
 
         if (estado.sinReconocer > 0) {
             item { AvisoNoReconocidos(estado.sinReconocer) }
         }
 
-        if (estado.tarjetas.isNotEmpty()) {
-            item { Encabezado("Tarjetas de crédito") }
-            items(estado.tarjetas, key = { "t${it.instrumento.id}" }) { DeudaCard(it, onAbrirDetalle) }
-        }
+        when (estado.vista) {
+            Vista.MES -> vistaMensual(
+                estado = estado,
+                abierto = abierto,
+                onAbrir = { abierto = if (abierto == it) null else it },
+                onMoverMes = onMoverMes,
+                onMesActual = onMesActual,
+                onRecategorizar = onRecategorizar,
+                onAbrirDeuda = onAbrirDeuda,
+                onGestionarCategorias = onGestionarCategorias,
+            )
 
-        if (estado.creditos.isNotEmpty()) {
-            item { Encabezado("Créditos") }
-            items(estado.creditos, key = { "cr${it.instrumento.id}" }) { DeudaCard(it, onAbrirDetalle) }
-        }
-
-        if (estado.cuentas.isNotEmpty()) {
-            item { Encabezado("Cuentas") }
-            items(estado.cuentas, key = { "c${it.instrumento.id}" }) { CuentaCard(it, onAbrirDetalle) }
-        }
-
-        item {
-            BotonMovimientos(
-                cantidad = estado.movimientos.size,
-                expandido = mostrarMovimientos,
-                onClick = { mostrarMovimientos = !mostrarMovimientos },
+            Vista.GLOBAL -> vistaGlobal(
+                estado = estado,
+                tienePermiso = tienePermiso,
+                mostrarMovimientos = mostrarMovimientos,
+                onAlternarMovimientos = { mostrarMovimientos = !mostrarMovimientos },
+                onAbrirDetalle = onAbrirDetalle,
+                onGestionarCategorias = onGestionarCategorias,
             )
         }
+    }
+}
 
-        if (mostrarMovimientos) {
-            if (estado.movimientos.isEmpty()) {
-                item { SinMovimientos(tienePermiso) }
-            } else {
-                items(estado.movimientos, key = { it.id }) { movimiento ->
-                    FilaMovimiento(
-                        movimiento = movimiento,
-                        color = estado.colorDe(movimiento.instrumentoId),
-                        alias = estado.aliasDe(movimiento.instrumentoId),
+/** Lo que hay que pagar en un mes concreto, abierto producto por producto. */
+private fun LazyListScope.vistaMensual(
+    estado: EstadoCuentas,
+    abierto: Long?,
+    onAbrir: (Long) -> Unit,
+    onMoverMes: (Int) -> Unit,
+    onMesActual: () -> Unit,
+    onRecategorizar: (ObjetoACategorizar) -> Unit,
+    onAbrirDeuda: (obligacionId: Long) -> Unit,
+    onGestionarCategorias: () -> Unit,
+) {
+    val mes = estado.mes ?: return
+
+    item {
+        NavegadorMes(
+            mes = mes.mes,
+            desplazamiento = mes.desplazamiento,
+            puedeRetroceder = estado.puedeRetroceder,
+            puedeAvanzar = estado.puedeAvanzar,
+            onMover = onMoverMes,
+            onHoy = onMesActual,
+        )
+    }
+
+    item { ResumenDelMes(mes) }
+
+    if (mes.hayAlgo) {
+        item { Encabezado("Cómo se llega a ese monto") }
+
+        items(mes.productos, key = { "m${it.instrumentoId}" }) { producto ->
+            ProductoDelMesCard(
+                producto = producto,
+                color = estado.colorDe(producto.instrumentoId),
+                categorias = estado.categorias,
+                expandido = abierto == producto.instrumentoId,
+                onExpandir = { onAbrir(producto.instrumentoId) },
+                onRecategorizarCompra = { cuota ->
+                    val id = cuota.movimientoId ?: return@ProductoDelMesCard
+                    onRecategorizar(
+                        ObjetoACategorizar.Compra(
+                            movimientoId = id,
+                            comercio = cuota.comercio ?: cuota.descripcion,
+                            categoriaActual = cuota.categoriaId,
+                        )
                     )
-                }
+                },
+                onAbrirDeuda = { cuota -> onAbrirDeuda(cuota.obligacionId) },
+                onCategorizarProducto = {
+                    onRecategorizar(
+                        ObjetoACategorizar.Producto(
+                            instrumentoId = producto.instrumentoId,
+                            nombre = producto.nombre,
+                            categoriaActual = producto.categoriaId,
+                        )
+                    )
+                },
+            )
+        }
+    }
+
+    item {
+        TarjetaDistribucion(
+            titulo = "En qué se te va este mes",
+            nota = "Los intereses de cada compra van con ella: diferir el mercado " +
+                "sigue siendo costo del mercado.",
+            distribucion = estado.distribucionDelMes,
+            categorias = estado.categorias,
+            onGestionar = onGestionarCategorias,
+        )
+    }
+}
+
+/** Toda la deuda de golpe: cuánto es, cuánto tarda y cuánto cuesta. */
+private fun LazyListScope.vistaGlobal(
+    estado: EstadoCuentas,
+    tienePermiso: Boolean,
+    mostrarMovimientos: Boolean,
+    onAlternarMovimientos: () -> Unit,
+    onAbrirDetalle: (InstrumentoConSaldo) -> Unit,
+    onGestionarCategorias: () -> Unit,
+) {
+    item { ResumenGeneral(estado.resumen) }
+
+    item {
+        TarjetaDistribucion(
+            titulo = "Cómo está repartida toda tu deuda",
+            nota = "Incluye los intereses que faltan por causarse hasta terminar " +
+                "de pagar cada deuda.",
+            distribucion = estado.distribucionGlobal,
+            categorias = estado.categorias,
+            onGestionar = onGestionarCategorias,
+        )
+    }
+
+    if (estado.tarjetas.isNotEmpty()) {
+        item { Encabezado("Tarjetas de crédito") }
+        items(estado.tarjetas, key = { "t${it.instrumento.id}" }) { DeudaCard(it, onAbrirDetalle) }
+    }
+
+    if (estado.creditos.isNotEmpty()) {
+        item { Encabezado("Créditos") }
+        items(estado.creditos, key = { "cr${it.instrumento.id}" }) { DeudaCard(it, onAbrirDetalle) }
+    }
+
+    if (estado.cuentas.isNotEmpty()) {
+        item { Encabezado("Cuentas") }
+        items(estado.cuentas, key = { "c${it.instrumento.id}" }) { CuentaCard(it, onAbrirDetalle) }
+    }
+
+    item {
+        BotonMovimientos(
+            cantidad = estado.movimientos.size,
+            expandido = mostrarMovimientos,
+            onClick = onAlternarMovimientos,
+        )
+    }
+
+    if (mostrarMovimientos) {
+        if (estado.movimientos.isEmpty()) {
+            item { SinMovimientos(tienePermiso) }
+        } else {
+            items(estado.movimientos, key = { it.id }) { movimiento ->
+                FilaMovimiento(
+                    movimiento = movimiento,
+                    color = estado.colorDe(movimiento.instrumentoId),
+                    alias = estado.aliasDe(movimiento.instrumentoId),
+                )
             }
+        }
+    }
+}
+
+/**
+ * Las dos maneras de mirar la misma deuda.
+ *
+ * Arranca en **Mes** porque es la pregunta que se hace a diario —cuánto sale
+ * este mes— mientras que el total es una cifra que casi nunca cambia de un día
+ * para otro y sirve para decidir, no para operar.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectorVista(actual: Vista, onVista: (Vista) -> Unit) {
+    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+        Vista.entries.forEachIndexed { indice, vista ->
+            SegmentedButton(
+                selected = vista == actual,
+                onClick = { onVista(vista) },
+                shape = SegmentedButtonDefaults.itemShape(indice, Vista.entries.size),
+            ) { Text(vista.etiqueta) }
         }
     }
 }

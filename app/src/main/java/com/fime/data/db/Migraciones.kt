@@ -70,3 +70,74 @@ val MIGRACION_6_7 = object : Migration(6, 7) {
         db.execSQL("ALTER TABLE statement ADD COLUMN otraMoneda TEXT")
     }
 }
+
+/**
+ * v7 -> v8: categorías de gasto (Personal, Alimentación, Transporte, Varios).
+ *
+ * `categoriaId` entra como columna suelta, sin clave foránea: declararla
+ * obligaría a recrear `movimiento` e `instrumento`, y ahí vive el histórico que
+ * el usuario no puede volver a capturar. La integridad la sostiene
+ * `CategoriaRepository`, que reasigna a Varios antes de borrar una categoría.
+ */
+val MIGRACION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS categoria (
+                id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                nombre TEXT NOT NULL,
+                colorIndex INTEGER NOT NULL,
+                orden INTEGER NOT NULL,
+                esBase INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_categoria_nombre ON categoria(nombre)")
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS regla_categoria (
+                comercio TEXT NOT NULL PRIMARY KEY,
+                categoriaId INTEGER NOT NULL,
+                FOREIGN KEY(categoriaId) REFERENCES categoria(id) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_regla_categoria_categoriaId " +
+                "ON regla_categoria(categoriaId)"
+        )
+
+        db.execSQL("ALTER TABLE movimiento ADD COLUMN categoriaId INTEGER")
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_movimiento_categoriaId " +
+                "ON movimiento(categoriaId)"
+        )
+        db.execSQL("ALTER TABLE instrumento ADD COLUMN categoriaId INTEGER")
+
+        sembrarCategorias(db)
+    }
+}
+
+/**
+ * Inserta las cuatro categorías base con ids fijos.
+ *
+ * Corre en la migración y también al crear la base desde cero: sin ellas, una
+ * instalación nueva no tendría dónde caer lo no clasificado. Los ids son
+ * literales porque el código los nombra (`Categoria.VARIOS`), así que no pueden
+ * depender del orden de inserción.
+ */
+fun sembrarCategorias(db: SupportSQLiteDatabase) {
+    com.fime.data.db.entity.Categoria.BASE.forEach { categoria ->
+        db.execSQL(
+            "INSERT OR IGNORE INTO categoria (id, nombre, colorIndex, orden, esBase) " +
+                "VALUES (?, ?, ?, ?, 1)",
+            arrayOf(
+                categoria.id,
+                categoria.nombre,
+                categoria.colorIndex,
+                categoria.orden,
+            ),
+        )
+    }
+}

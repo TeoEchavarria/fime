@@ -64,6 +64,18 @@ data class Instrumento(
      */
     val esPredeterminada: Boolean = false,
 
+    /**
+     * Categoría de la deuda del producto entero.
+     *
+     * Solo tiene sentido en un [TipoInstrumento.CREDITO]: su cuota no viene de
+     * ningún comercio, así que el reparto por categorías no puede deducirla —un
+     * crédito de vehículo es Transporte y uno de libre inversión es Personal,
+     * y solo el usuario lo sabe. En null, la cuota cae en `Categoria.VARIOS`.
+     *
+     * En tarjetas se ignora: ahí la categoría vive en cada compra.
+     */
+    val categoriaId: Long? = null,
+
     // --- Campos exclusivos de TARJETA_CREDITO (null en cuentas) ---
 
     /** Cupo total aprobado. */

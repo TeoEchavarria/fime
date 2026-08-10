@@ -36,6 +36,15 @@ object SmsParser {
     /** Fecha y hora finales: el año viene con 2 o 4 dígitos según el mensaje. */
     private const val FECHA_HORA = """el\s+(\d{1,2}/\d{1,2}/\d{2,4})\s+a\s+las\s+(\d{1,2}:\d{2})"""
 
+    /**
+     * La cuenta propia dentro del mensaje.
+     *
+     * El asterisco es opcional porque el banco escribe las dos formas: `tu cuenta
+     * *1234` en unos mensajes y `tu cuenta 7462` en otros. Exigirlo dejaba los
+     * segundos en la bandeja de no reconocidos.
+     */
+    private const val CUENTA_PROPIA = """cuenta\s+\*?(\d{4})"""
+
     private class Patron(
         val nombre: String,
         val regex: Regex,
@@ -69,7 +78,7 @@ object SmsParser {
         Patron(
             nombre = "transferencia_entrante",
             regex = Regex(
-                """recibiste\s+una\s+transferencia\s+de\s+(.+?)\s+por\s+$MONTO\s+en\s+tu\s+cuenta\s+\*(\d{4}).*?$FECHA_HORA""",
+                """recibiste\s+una\s+transferencia\s+de\s+(.+?)\s+por\s+$MONTO\s+en\s+tu\s+$CUENTA_PROPIA.*?$FECHA_HORA""",
                 RegexOption.IGNORE_CASE,
             ),
         ) { (remitente, monto, last4, fecha, hora) ->
@@ -90,7 +99,7 @@ object SmsParser {
         Patron(
             nombre = "transferencia_llave",
             regex = Regex(
-                """transferiste\s+$MONTO\s+a\s+la\s+llave\s+\S+\s+desde\s+tu\s+cuenta\s+\*(\d{4})\s+a\s+(.+?)\s+$FECHA_HORA""",
+                """transferiste\s+$MONTO\s+a\s+la\s+llave\s+\S+\s+desde\s+tu\s+$CUENTA_PROPIA\s+a\s+(.+?)\s+$FECHA_HORA""",
                 RegexOption.IGNORE_CASE,
             ),
         ) { (monto, last4, beneficiario, fecha, hora) ->
@@ -107,10 +116,12 @@ object SmsParser {
 
         // "Transferiste $4,500 desde tu cuenta *1234 a la cuenta *00600001111
         //  el 27/07/2026 a las 16:20"
+        // La cuenta de origen llega con asterisco y sin él: "desde tu cuenta 7462".
+        // La de destino siempre lo trae, así que ahí sí se exige.
         Patron(
             nombre = "transferencia_cuenta",
             regex = Regex(
-                """transferiste\s+$MONTO\s+desde\s+tu\s+cuenta\s+\*(\d{4})\s+a\s+la\s+cuenta\s+\*(\S+?)\s+$FECHA_HORA""",
+                """transferiste\s+$MONTO\s+desde\s+tu\s+$CUENTA_PROPIA\s+a\s+la\s+cuenta\s+\*(\S+?)\s+$FECHA_HORA""",
                 RegexOption.IGNORE_CASE,
             ),
         ) { (monto, last4, destino, fecha, hora) ->

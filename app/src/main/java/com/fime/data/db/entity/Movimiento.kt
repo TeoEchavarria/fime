@@ -71,10 +71,15 @@ enum class FuenteMovimiento {
             childColumns = ["statementId"],
             onDelete = ForeignKey.SET_NULL,
         ),
+        // `categoriaId` va sin clave foránea a propósito: añadirla obligaría a
+        // recrear la tabla en la migración, y `movimiento` guarda el histórico
+        // que el usuario no puede volver a capturar. La integridad la mantiene
+        // CategoriaRepository, que reasigna a Varios antes de borrar.
     ],
     indices = [
         Index("instrumentoId"),
         Index("statementId"),
+        Index("categoriaId"),
         Index("fechaHora"),
         // ÚNICO a propósito: es lo que hace que INSERT OR IGNORE descarte
         // el movimiento que ya había entrado por SMS al importar el extracto.
@@ -102,6 +107,16 @@ data class Movimiento(
 
     /** Comercio, beneficiario, llave o cuenta destino, según el tipo. */
     val contraparte: String,
+
+    /**
+     * En qué se fue este gasto.
+     *
+     * Null significa "todavía nadie lo ha decidido": la categoría se resuelve al
+     * vuelo con el clasificador, así que las compras que ya estaban guardadas
+     * quedan clasificadas sin tener que reescribir la tabla. Se llena solo
+     * cuando el usuario corrige a mano, y entonces manda sobre el clasificador.
+     */
+    val categoriaId: Long? = null,
 
     /** Número de autorización del banco. Presente en compras y en el extracto. */
     val numeroAutorizacion: String? = null,

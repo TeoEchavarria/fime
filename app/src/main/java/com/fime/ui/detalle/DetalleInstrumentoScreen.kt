@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.fime.data.db.entity.Instrumento
 import com.fime.data.db.entity.Movimiento
 import com.fime.domain.Confianza
 import com.fime.domain.SaldoDerivado
@@ -54,6 +56,7 @@ import com.fime.ui.TarjetaBorde
 import com.fime.ui.colorDe
 import com.fime.ui.comoPesos
 import com.fime.ui.cuentas.InstrumentoConSaldo
+import com.fime.ui.pagos.RegistrarPagoSheet
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -71,8 +74,11 @@ private val FORMATO_FECHA = DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm")
 fun DetalleInstrumentoScreen(
     item: InstrumentoConSaldo,
     movimientos: List<Movimiento>,
+    /** Cuentas que pueden financiar un pago. Vacía si el usuario no tiene ninguna. */
+    cuentas: List<Instrumento>,
     onVolver: () -> Unit,
     onEditar: () -> Unit,
+    onRegistrarPago: (valor: Double, origen: Instrumento?) -> Unit,
     onLimpiarDatos: () -> Unit,
     onEliminar: () -> Unit,
 ) {
@@ -81,6 +87,7 @@ fun DetalleInstrumentoScreen(
     // Los movimientos son el detalle fino: se abren cuando se piden.
     var movimientosVisibles by remember(item.instrumento.id) { mutableStateOf(false) }
     var rediferiendo by remember(item.instrumento.id) { mutableStateOf<Obligacion?>(null) }
+    var pagando by remember(item.instrumento.id) { mutableStateOf(false) }
 
     val color = colorDe(item.instrumento)
     val propios = movimientos.filter { it.instrumentoId == item.instrumento.id }
@@ -212,6 +219,19 @@ fun DetalleInstrumentoScreen(
                 }
             }
 
+            // Pagar es la acción que se toma después de mirar cuánto se debe,
+            // así que va pegada a la cifra. En una cuenta no significa nada.
+            if (!item.esCuenta) {
+                item {
+                    Button(
+                        onClick = { pagando = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Registrar pago")
+                    }
+                }
+            }
+
             if (deudas.isNotEmpty()) {
                 item {
                     ResumenDeudasActivas(deudas, color)
@@ -251,6 +271,19 @@ fun DetalleInstrumentoScreen(
                 }
             }
         }
+    }
+
+    if (pagando) {
+        RegistrarPagoSheet(
+            destino = item.instrumento,
+            cuotaDelPeriodo = item.cuotaDelPeriodo,
+            cuentas = cuentas,
+            onCerrar = { pagando = false },
+            onRegistrar = { valor, origen ->
+                onRegistrarPago(valor, origen)
+                pagando = false
+            },
+        )
     }
 
     rediferiendo?.let { deuda ->

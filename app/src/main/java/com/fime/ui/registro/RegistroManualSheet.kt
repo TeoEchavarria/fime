@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
@@ -26,10 +29,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.fime.data.db.entity.Categoria
 import com.fime.data.db.entity.Instrumento
 import com.fime.data.db.entity.TipoInstrumento
 import com.fime.data.db.entity.tieneNumero
 import com.fime.data.db.entity.TipoMovimiento
+import com.fime.ui.categorias.PuntoDeCategoria
+import com.fime.ui.categorias.colorDeCategoria
+import com.fime.ui.pagos.SelectorOrigen
 
 /**
  * Alta manual de un movimiento, para lo que no llegó por SMS ni está en el extracto
@@ -39,9 +46,18 @@ import com.fime.data.db.entity.TipoMovimiento
 @Composable
 fun RegistroManualSheet(
     instrumentos: List<Instrumento>,
+    categorias: List<Categoria>,
     onCerrar: () -> Unit,
     onImportarArchivo: () -> Unit,
-    onGuardar: (instrumentoId: Long, tipo: TipoMovimiento, valor: Double, descripcion: String) -> Unit,
+    onGuardar: (
+        instrumentoId: Long,
+        tipo: TipoMovimiento,
+        valor: Double,
+        descripcion: String,
+        categoriaId: Long,
+    ) -> Unit,
+    /** Abono a una tarjeta o crédito: además del abono descuenta del origen. */
+    onGuardarPago: (destino: Instrumento, valor: Double, origen: Instrumento?) -> Unit,
 ) {
     val estadoSheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -60,15 +76,38 @@ fun RegistroManualSheet(
     var valorTexto by remember { mutableStateOf("") }
     var descripcion by remember { mutableStateOf("") }
 
+    // Arranca en Varios: es el destino de lo que no se clasifica, así que no
+    // obliga a decidir para poder guardar.
+    var categoriaId by remember { mutableStateOf(Categoria.VARIOS) }
+
+    val cuentas = instrumentos.filter { it.tipo == TipoInstrumento.CUENTA }
+    var origen by remember(cuentas) {
+        mutableStateOf(cuentas.firstOrNull { it.esPredeterminada } ?: cuentas.firstOrNull())
+    }
+
+    // Un abono a una tarjeta o a un crédito es dinero que salió de algún lado;
+    // en una cuenta, "abono" no aplica y no hay nada que preguntar.
+    val esPago = tipo == TipoMovimiento.ABONO &&
+        instrumentoElegido?.tipo?.let { it != TipoInstrumento.CUENTA } == true
+
     val valor = valorTexto.toDoubleOrNull() ?: 0.0
-    val puedeGuardar = instrumentoElegido != null && valor > 0 && descripcion.isNotBlank()
+    // La descripción dejó de ser obligatoria: sin ella el movimiento se nombra
+    // con su fecha y hora, que es más de lo que aporta un texto puesto a la
+    // fuerza para poder pulsar Guardar.
+    val puedeGuardar = instrumentoElegido != null && valor > 0
 
     ModalBottomSheet(onDismissRequest = onCerrar, sheetState = estadoSheet) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                // Con el teclado abierto el botón de guardar quedaba fuera de
+                // pantalla y no había forma de llegar a él. `imePadding` sube el
+                // contenido y el scroll deja alcanzar el resto; la holgura de
+                // abajo lo despeja del botón flotante de registro.
+                .verticalScroll(rememberScrollState())
+                .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp),
+                .padding(bottom = 140.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
@@ -141,18 +180,47 @@ fun RegistroManualSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            OutlinedTextField(
-                value = descripcion,
-                onValueChange = { descripcion = it },
-                label = { Text("Descripción") },
-                placeholder = { Text("Comercio o concepto") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // En un pago el concepto lo pone la propia app ("Pago desde Ahorros"):
+            // lo que falta saber es de dónde salió el dinero.
+            if (esPago) {
+                SelectorOrigen(
+                    cuentas = cuentas,
+                    origen = origen,
+                    onOrigen = { origen = it },
+                )
+            } else {
+                OutlinedTextField(
+                    value = descripcion,
+                    onValueChange = { descripcion = it },
+                    label = { Text("Descripción (opcional)") },
+                    placeholder = { Text("Comercio o concepto") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Text("¿En qué se fue?", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    categorias.forEach { categoria ->
+                        FilterChip(
+                            selected = categoriaId == categoria.id,
+                            onClick = { categoriaId = categoria.id },
+                            leadingIcon = {
+                                PuntoDeCategoria(colorDeCategoria(categoria), tamano = 8)
+                            },
+                            label = { Text(categoria.nombre) },
+                        )
+                    }
+                }
+            }
 
             Button(
                 onClick = {
-                    instrumentoElegido?.let { onGuardar(it.id, tipo, valor, descripcion.trim()) }
+                    val destino = instrumentoElegido ?: return@Button
+                    if (esPago) {
+                        onGuardarPago(destino, valor, origen)
+                    } else {
+                        onGuardar(destino.id, tipo, valor, descripcion.trim(), categoriaId)
+                    }
                 },
                 enabled = puedeGuardar,
                 modifier = Modifier.fillMaxWidth(),

@@ -2,6 +2,7 @@ package com.fime.di
 
 import android.content.Context
 import com.fime.data.db.FimeDatabase
+import com.fime.data.repo.CategoriaRepository
 import com.fime.data.repo.InstrumentoRepository
 import com.fime.data.repo.MovimientoRepository
 import com.fime.data.repo.StatementRepository
@@ -27,6 +28,10 @@ class AppContainer(context: Context) {
 
     val statements: StatementRepository by lazy {
         StatementRepository(db.statementDao(), db.paymentScenarioDao())
+    }
+
+    val categorias: CategoriaRepository by lazy {
+        CategoriaRepository(db.categoriaDao(), db.movimientoDao())
     }
 
     val smsNoReconocidoDao by lazy { db.smsNoReconocidoDao() }

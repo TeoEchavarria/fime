@@ -1,5 +1,6 @@
 package com.fime.domain.simulador
 
+import com.fime.data.db.entity.Categoria
 import com.fime.data.db.entity.Instrumento
 import com.fime.data.db.entity.Movimiento
 import com.fime.data.db.entity.Statement
@@ -7,6 +8,7 @@ import com.fime.data.db.entity.TipoInstrumento
 import com.fime.data.db.entity.TipoMovimiento
 import com.fime.domain.AmortizationEngine
 import com.fime.domain.CalculadoraSaldo
+import com.fime.domain.categorias.Categorizador
 import kotlin.math.ceil
 
 /**
@@ -28,6 +30,12 @@ data class Portafolio(
     val interesesPagados: Double = 0.0,
     /** Productos cuyo saldo no se pudo repartir en cuotas creíbles. */
     val avisos: List<String> = emptyList(),
+    /**
+     * Los productos que participan del plan, con sus cargos fijos y su
+     * categoría. Hace falta para poder abrir cualquier mes por producto, no solo
+     * el próximo: [desglose] describe el mes 1 y nada más.
+     */
+    val productos: List<ProductoEnPlan> = emptyList(),
 ) {
     val hayDeudas: Boolean
         get() = snapshot.obligaciones.isNotEmpty() || snapshot.creditos.isNotEmpty()
@@ -62,6 +70,42 @@ data class Portafolio(
 }
 
 /**
+ * Un producto tal como participa del plan de pagos.
+ *
+ * Es lo estable del producto a lo largo de todos los meses —su nombre, sus
+ * cargos fijos, su categoría—, separado de lo que cambia mes a mes, que son las
+ * cuotas. Así el calendario puede componer cualquier mes sin volver a mirar la
+ * base de datos.
+ */
+data class ProductoEnPlan(
+    val instrumentoId: Long,
+    val nombre: String,
+    val clase: ClaseProducto,
+    /** Cuota de manejo en la tarjeta, seguro y otros conceptos en el crédito. */
+    val cargosFijos: Double,
+    /**
+     * Dónde cae la deuda del producto cuando no hay comercio del que deducirla:
+     * la cuota de un crédito y los cargos fijos de cualquiera. En la tarjeta,
+     * cada compra lleva la suya y esta solo cubre los cargos.
+     */
+    val categoriaId: Long = Categoria.VARIOS,
+    /**
+     * Fecha de **corte** del último extracto importado. Null sin extracto.
+     *
+     * Con [cortePagado] fija a qué mes corresponde la primera cuota del modelo.
+     *
+     * Se ancla al corte y no a la fecha límite del banco a propósito: el ciclo
+     * que vive el usuario es "cierra el 15, pago el 30 del mismo mes", mientras
+     * que el banco fecha el vencimiento el 3 del mes siguiente. Anclando por el
+     * vencimiento, el corte del 15 de julio —que se pagó el 31 de julio— caía en
+     * agosto, y agosto dejaba de responder la pregunta que se le hace: cuánto
+     * hay que pagar a fin de este mes.
+     */
+    val ultimoCorte: Long? = null,
+    val cortePagado: Boolean = false,
+)
+
+/**
  * Arma el portafolio a partir de los productos, sus movimientos y sus extractos.
  *
  * **La unidad de deuda es la compra, no la tarjeta.** Una tarjeta es un
@@ -85,6 +129,7 @@ object ConstructorPortafolio {
         interesesPagados: Map<Long, Double> = emptyMap(),
         ingreso: Double? = null,
         hoy: Long = System.currentTimeMillis(),
+        categorizador: Categorizador = Categorizador(),
     ): Portafolio {
         val porInstrumento = movimientos.groupBy { it.instrumentoId }
         val extractoDe = extractos.associateBy { it.instrumentoId }
@@ -92,6 +137,7 @@ object ConstructorPortafolio {
         val tarjetas = productos.filter { it.tipo == TipoInstrumento.TARJETA_CREDITO }
         val obligaciones = mutableListOf<Obligacion>()
         val lineas = mutableListOf<LineaDePago>()
+        val enPlan = mutableListOf<ProductoEnPlan>()
         val avisos = mutableListOf<String>()
         var deudaTotal = 0.0
         var falta = 0.0
@@ -105,10 +151,32 @@ object ConstructorPortafolio {
             if (deuda <= 0.005) return@forEach
             deudaTotal += deuda
 
-            val propias = deTarjeta(tarjeta, extracto, movs, tasa, deuda, avisos)
+            // El corte saldado ya no se debe, aunque el extracto siga
+            // mostrándolo pendiente: su cuota está pagada y el plan arranca en
+            // la siguiente.
+            val cortePagado = extracto != null && yaSePagoElCorte(extracto, movs)
+
+            val propias = deTarjeta(
+                tarjeta = tarjeta,
+                extracto = extracto,
+                movs = movs,
+                tasa = tasa,
+                deuda = deuda,
+                avisos = avisos,
+                categorizador = categorizador,
+                cuotasYaPagadas = if (cortePagado) 1 else 0,
+            )
             obligaciones += propias
 
             val cargos = extracto?.otrosCargos ?: 0.0
+            enPlan += ProductoEnPlan(
+                instrumentoId = tarjeta.id,
+                nombre = tarjeta.alias,
+                clase = ClaseProducto.TARJETA,
+                cargosFijos = cargos,
+                ultimoCorte = extracto?.periodoFin,
+                cortePagado = cortePagado,
+            )
             lineas += LineaDePago(
                 instrumentoId = tarjeta.id,
                 nombre = tarjeta.alias,
@@ -150,6 +218,8 @@ object ConstructorPortafolio {
                     cuotaTotal = extracto.pagoMinimo.takeIf { it > 0.0 } ?: extracto.pagoTotal,
                     // El seguro y otros conceptos no atacan la deuda.
                     seguro = extracto.otrosCargos,
+                    categoriaId = categorizador.de(producto),
+                    cuotaActual = extracto.cuotaNumero,
                 )
             }
 
@@ -158,6 +228,17 @@ object ConstructorPortafolio {
                 avisos += "La cuota de ${c.descripcion} no cubre ni sus intereses: " +
                     "así la deuda nunca baja"
             }
+            val extracto = extractoDe[c.id]
+            enPlan += ProductoEnPlan(
+                instrumentoId = c.id,
+                nombre = c.descripcion,
+                clase = ClaseProducto.CREDITO,
+                cargosFijos = c.seguro + c.otrosConceptos,
+                categoriaId = c.categoriaId,
+                ultimoCorte = extracto?.periodoFin,
+                cortePagado = extracto != null &&
+                    yaSePagoElCorte(extracto, porInstrumento[c.id].orEmpty()),
+            )
             lineas += LineaDePago(
                 instrumentoId = c.id,
                 nombre = c.descripcion,
@@ -186,6 +267,7 @@ object ConstructorPortafolio {
             faltaDeEsteCorte = falta,
             interesesPagados = interesesPagados.values.sum(),
             avisos = avisos,
+            productos = enPlan,
         )
     }
 
@@ -203,8 +285,10 @@ object ConstructorPortafolio {
         tasa: Double,
         deuda: Double,
         avisos: MutableList<String>,
+        categorizador: Categorizador,
+        cuotasYaPagadas: Int,
     ): List<Obligacion> {
-        val diferidas = Obligaciones.activas(movs, tasa)
+        val diferidas = Obligaciones.activas(movs, tasa, categorizador, cuotasYaPagadas)
         val cubierto = diferidas.sumOf { it.saldoPendiente }
         val sinDiferir = (deuda - cubierto).coerceAtLeast(0.0)
 
@@ -216,7 +300,7 @@ object ConstructorPortafolio {
             // el plan sale *más* exigente y nunca más corto de lo real, que es el
             // error peligroso.
             return if (sinDiferir > 0.005) {
-                diferidas + sinDiferirComoObligacion(tarjeta, sinDiferir)
+                diferidas + sinDiferirPorCategoria(tarjeta, movs, sinDiferir, categorizador)
             } else {
                 diferidas
             }
@@ -225,15 +309,66 @@ object ConstructorPortafolio {
         return listOf(inferidaDelMinimo(tarjeta, extracto, deuda, tasa, avisos))
     }
 
-    private fun sinDiferirComoObligacion(tarjeta: Instrumento, monto: Double) = Obligacion(
-        // Negativo para no chocar con los ids de movimiento, que son positivos.
-        id = -tarjeta.id - 1,
+    /**
+     * Reparte lo no diferido entre las categorías de las compras a una cuota.
+     *
+     * Un solo bloque "compras a una cuota" en `Varios` respondería mal la
+     * pregunta que hace la pantalla de reparto: si el mercado del mes entró sin
+     * diferir, Alimentación tiene que verlo. Se reparte **en proporción a las
+     * compras a una cuota conocidas**, y lo que ninguna explica —cargos,
+     * intereses ya causados, compras que no se importaron— queda en `Varios`,
+     * que es exactamente lo que no se sabe de dónde viene.
+     */
+    private fun sinDiferirPorCategoria(
+        tarjeta: Instrumento,
+        movs: List<Movimiento>,
+        monto: Double,
+        categorizador: Categorizador,
+    ): List<Obligacion> {
+        val aUnaCuota = movs
+            .filter { it.tipo.signo > 0 && (it.cuotaTotal ?: 1) <= 1 }
+            .groupBy { categorizador.de(it) }
+            .mapValues { (_, compras) -> compras.sumOf { it.valor } }
+            .filterValues { it > 0.005 }
+
+        val explicado = aUnaCuota.values.sum()
+        // No se estira lo conocido para cubrir el hueco: si las compras suman
+        // menos que el saldo, la diferencia es justamente lo que no se sabe.
+        val factor = if (explicado > monto) monto / explicado else 1.0
+
+        val porCategoria = aUnaCuota.map { (categoriaId, valor) ->
+            obligacionSinDiferir(tarjeta, categoriaId, valor * factor)
+        }
+
+        val resto = monto - porCategoria.sumOf { it.valorOriginal }
+        return if (resto > 0.005) {
+            porCategoria + obligacionSinDiferir(tarjeta, Categoria.VARIOS, resto)
+        } else {
+            porCategoria
+        }
+    }
+
+    /**
+     * Una compra a una cuota vive un solo corte y no causa intereses.
+     *
+     * El id es sintético y **negativo** para no chocar con los de movimiento,
+     * que son positivos, y lleva dentro la categoría para que dos bloques de la
+     * misma tarjeta no compartan clave en la lista de pantalla.
+     */
+    private fun obligacionSinDiferir(
+        tarjeta: Instrumento,
+        categoriaId: Long,
+        monto: Double,
+    ) = Obligacion(
+        id = -(tarjeta.id * 1_000 + categoriaId) - 1,
         descripcion = "Compras a una cuota",
         valorOriginal = monto,
         instrumentoId = tarjeta.id,
         cuotaCapital = monto,
         cuotasRestantes = 1,
         tasaMensual = 0.0,
+        cuotasTotales = 1,
+        categoriaId = categoriaId,
     )
 
     /**
@@ -280,6 +415,7 @@ object ConstructorPortafolio {
                 cuotaCapital = deuda,
                 cuotasRestantes = 1,
                 tasaMensual = tasaEfectiva,
+                cuotasTotales = 1,
             )
         }
 
@@ -296,6 +432,10 @@ object ConstructorPortafolio {
             cuotaCapital = deuda / cuotas,
             cuotasRestantes = cuotas,
             tasaMensual = tasaEfectiva,
+            // El plan se reconstruye a partir de hoy, así que arranca en la
+            // cuota 1: hacia atrás no hay nada que numerar, y decir lo contrario
+            // inventaría un historial que el extracto no respalda.
+            cuotasTotales = cuotas,
         )
     }
 
@@ -318,6 +458,18 @@ object ConstructorPortafolio {
      * tenía que hacerlo también: mostrar el mínimo íntegro en una tarjeta que ya
      * se pagó decía que se debía dinero que no se debe.
      */
+    /**
+     * ¿El corte vigente ya está saldado?
+     *
+     * Se exige que el corte pidiera algo: un extracto con exigible en 0 no está
+     * "pagado", simplemente no pedía nada, y tratarlo como pagado adelantaría
+     * una cuota que sí se debe.
+     */
+    private fun yaSePagoElCorte(extracto: Statement, movs: List<Movimiento>): Boolean {
+        val exigido = extracto.pagoMinimo.takeIf { it > 0.0 } ?: extracto.pagoTotal
+        return exigido > 0.0 && pendienteDelCorte(extracto, movs) <= 0.005
+    }
+
     private fun pendienteDelCorte(extracto: Statement?, movs: List<Movimiento>): Double {
         val corte = extracto ?: return 0.0
         val abonado = movs
