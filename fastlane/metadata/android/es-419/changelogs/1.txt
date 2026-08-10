@@ -1,8 +1,0 @@
-Primera versión de Fime.
-
-• Importación de extractos en Excel, PDF (incluso con contraseña) y JSON
-• Saldos, cupo disponible y fechas de corte y pago por tarjeta
-• Seguimiento de compras a cuotas con tabla de amortización
-• Simulador de abonos extraordinarios y de diferidos
-• Registro manual de movimientos
-• Todo se queda en el teléfono: la app no tiene permiso de internet
