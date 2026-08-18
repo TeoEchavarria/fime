@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Lo único que Fime deja salir de su propio almacenamiento.
+
+    Se expone una sola subcarpeta de la caché, y no `files/` ni la raíz: ahí viven
+    la base de datos y los extractos importados, y abrirlos enteros permitiría que
+    cualquier app con el enlace correcto leyera más de lo que el usuario quiso
+    compartir. En `exportados/` solo hay el .xlsx recién generado, que se borra en
+    la siguiente exportación.
+-->
+<paths>
+    <cache-path name="exportados" path="exportados/" />
+</paths>

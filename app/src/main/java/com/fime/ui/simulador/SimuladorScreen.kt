@@ -57,9 +57,14 @@ fun SimuladorScreen(
     onObligacion: (Long) -> Unit,
     onPlazo: (Int) -> Unit,
     onIngreso: (Double?) -> Unit,
+    /**
+     * La tarjeta de exportar a Excel. Llega como ranura y no incrustada para que
+     * esta pantalla siga sin saber nada de la generación del archivo.
+     */
+    exportar: @Composable () -> Unit = {},
 ) {
     if (!estado.hayDeudas) {
-        SinDeudas()
+        SinDeudas(exportar)
         return
     }
 
@@ -114,6 +119,8 @@ fun SimuladorScreen(
                 }
             }
         }
+
+        item { exportar() }
     }
 }
 
@@ -640,7 +647,7 @@ private fun Encabezado(texto: String) {
 }
 
 @Composable
-private fun SinDeudas() {
+private fun SinDeudas(exportar: @Composable () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
@@ -653,5 +660,8 @@ private fun SinDeudas() {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        // Aun sin deudas el libro sirve: lleva los productos y los movimientos.
+        exportar()
     }
 }

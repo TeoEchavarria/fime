@@ -12,6 +12,7 @@ junit = "4.13.2"
 androidxJunit = "1.2.1"
 espresso = "3.6.1"
 coroutinesTest = "1.9.0"
+poi = "5.3.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -35,6 +36,12 @@ androidx-room-testing = { group = "androidx.room", name = "room-testing", versio
 
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+
+# SOLO para tests. No entra en el APK: sirve para abrir el .xlsx que genera
+# `ExportadorExcel`, evaluar sus fórmulas y comprobar que dan lo mismo que el
+# motor de la app. En la app sigue estando prohibido —pesa decenas de megas—,
+# que es justo por lo que el escritor está hecho a mano.
+poi-ooxml = { group = "org.apache.poi", name = "poi-ooxml", version.ref = "poi" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutinesTest" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxJunit" }
 androidx-espresso-core = { group = "androidx.test.espresso", name = "espresso-core", version.ref = "espresso" }

@@ -196,6 +196,9 @@ dependencies {
     // implementación real permite probar el parser sin dispositivo.
     testImplementation("org.json:json:20240303")
     testImplementation(libs.kotlinx.coroutines.test)
+    // Abre y evalúa el .xlsx que genera la app para comprobar que sus fórmulas
+    // dan lo mismo que el motor de proyección. Test-only: no entra en el APK.
+    testImplementation(libs.poi.ooxml)
 
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

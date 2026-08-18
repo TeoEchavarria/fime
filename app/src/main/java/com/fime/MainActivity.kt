@@ -38,6 +38,8 @@ import com.fime.ui.categorias.ObjetoACategorizar
 import com.fime.ui.categorias.SelectorCategoriaSheet
 import com.fime.ui.detalle.DetalleInstrumentoScreen
 import com.fime.ui.detalle.EditarInstrumentoDialog
+import com.fime.ui.exportar.ExportarExcelCard
+import com.fime.ui.exportar.ExportarViewModel
 import com.fime.ui.pagos.AsignarPagosScreen
 import com.fime.ui.registro.RegistroManualSheet
 import com.fime.ui.theme.FimeTheme
@@ -88,10 +90,16 @@ class MainActivity : ComponentActivity() {
                 val simuladorVm: SimuladorViewModel = viewModel(
                     factory = SimuladorViewModel.factory(container),
                 )
+                val exportarVm: ExportarViewModel = viewModel(
+                    factory = ExportarViewModel.factory(container),
+                )
 
                 val estadoCuentas by cuentasVm.estado.collectAsStateWithLifecycle()
                 val estadoAmortizacion by amortizacionVm.estado.collectAsStateWithLifecycle()
                 val estadoSimulador by simuladorVm.estado.collectAsStateWithLifecycle()
+                val estadoExportar by exportarVm.estado.collectAsStateWithLifecycle()
+                val excelParaCompartir by exportarVm.archivoParaCompartir
+                    .collectAsStateWithLifecycle()
                 val compartido by extractoCompartido.collectAsStateWithLifecycle()
 
                 val context = LocalContext.current
@@ -119,6 +127,35 @@ class MainActivity : ComponentActivity() {
                     ActivityResultContracts.OpenDocument(),
                 ) { uri ->
                     uri?.let { amortizacionVm.importarExtracto(context, it) }
+                }
+
+                // Para guardar se usa el mismo camino: el selector del sistema
+                // devuelve un destino sobre el que se escribe directamente. Así
+                // el usuario elige la carpeta y la app sigue sin pedir permiso de
+                // almacenamiento ni declarar un FileProvider.
+                val guardarExcel = rememberLauncherForActivityResult(
+                    ActivityResultContracts.CreateDocument(ExportarViewModel.TIPO_MIME),
+                ) { destino ->
+                    destino?.let { exportarVm.exportar(context, it) }
+                }
+
+                // El menú de compartir se abre cuando el archivo ya está escrito,
+                // no al pulsar el botón: generarlo tarda, y un menú que aparece
+                // antes de que exista el archivo deja al usuario eligiendo destino
+                // para algo que todavía no está.
+                LaunchedEffect(excelParaCompartir) {
+                    val archivo = excelParaCompartir ?: return@LaunchedEffect
+
+                    val envio = Intent(Intent.ACTION_SEND).apply {
+                        type = ExportarViewModel.TIPO_MIME
+                        putExtra(Intent.EXTRA_STREAM, archivo)
+                        putExtra(Intent.EXTRA_SUBJECT, "Mis finanzas en Fime")
+                        // Sin esto la app que recibe no puede abrir el archivo.
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+
+                    context.startActivity(Intent.createChooser(envio, "Compartir el Excel"))
+                    exportarVm.yaSeCompartio()
                 }
 
                 val seleccionado: InstrumentoConSaldo? = detalleDe?.let { id ->
@@ -215,12 +252,30 @@ class MainActivity : ComponentActivity() {
                                         onObligacion = simuladorVm::elegirObligacion,
                                         onPlazo = simuladorVm::cambiarPlazo,
                                         onIngreso = simuladorVm::cambiarIngreso,
+                                        exportar = {
+                                            ExportarExcelCard(
+                                                estado = estadoExportar,
+                                                onExportar = {
+                                                    guardarExcel.launch(
+                                                        exportarVm.nombreSugerido()
+                                                    )
+                                                },
+                                                onCompartir = {
+                                                    exportarVm.compartir(context)
+                                                },
+                                            )
+                                        },
                                     )
                                 },
                                 onRegistroManual = { mostrarRegistro = true },
                                 importando = estadoAmortizacion.importando,
-                                mensaje = estadoAmortizacion.mensaje,
-                                onMensajeMostrado = amortizacionVm::descartarMensaje,
+                                mensaje = estadoAmortizacion.mensaje ?: estadoExportar.mensaje,
+                                onMensajeMostrado = {
+                                    // Descartar el que ya era null no hace nada,
+                                    // así que no hace falta saber cuál se mostró.
+                                    amortizacionVm.descartarMensaje()
+                                    exportarVm.descartarMensaje()
+                                },
                             )
                         }
 

@@ -75,6 +75,27 @@
             </intent-filter>
         </activity>
 
+        <!--
+            Deja compartir el Excel exportado con otra app (WhatsApp, Gmail,
+            Drive) sin darle acceso al almacenamiento de Fime: el receptor recibe
+            un permiso temporal sobre ese archivo concreto y nada más.
+
+            Ojo con lo que significa: la app que el usuario elija en el menú SÍ
+            tiene internet, así que compartir es la única manera de que estos
+            datos salgan del teléfono. Es una decisión suya y explícita —hay que
+            escoger destinatario—, no algo que Fime haga por su cuenta. La app
+            sigue sin declarar el permiso de INTERNET.
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.archivos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/rutas_compartidas" />
+        </provider>
+
     </application>
 
 </manifest>
