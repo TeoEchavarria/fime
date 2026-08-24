@@ -31,6 +31,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.fime.data.db.entity.Categoria
 import com.fime.data.db.entity.Instrumento
+import com.fime.sms.LectorSmsRecientes
 import com.fime.data.db.entity.TipoInstrumento
 import com.fime.data.db.entity.tieneNumero
 import com.fime.data.db.entity.TipoMovimiento
@@ -49,6 +50,8 @@ fun RegistroManualSheet(
     categorias: List<Categoria>,
     onCerrar: () -> Unit,
     onImportarArchivo: () -> Unit,
+    /** Relee los SMS recientes. Null en la versión que no puede leerlos. */
+    onProcesarSms: (() -> Unit)? = null,
     onGuardar: (
         instrumentoId: Long,
         tipo: TipoMovimiento,
@@ -130,6 +133,26 @@ fun RegistroManualSheet(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            // Segunda vía de rescate: los SMS que el receptor en vivo no alcanzó
+            // a entender —porque el formato era nuevo o la app estaba recién
+            // instalada— siguen en la bandeja del teléfono y se pueden releer.
+            if (onProcesarSms != null) {
+                OutlinedButton(
+                    onClick = onProcesarSms,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Procesar mensajes recientes")
+                }
+
+                Text(
+                    text = "Relee los SMS del banco de los últimos " +
+                        "${LectorSmsRecientes.DIAS_POR_DEFECTO} días. " +
+                        "Lo que ya esté registrado no se duplica.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
 

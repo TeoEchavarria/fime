@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -33,6 +34,8 @@ import com.fime.ui.cuentas.InstrumentoConSaldo
 import com.fime.domain.simulador.DetalleObligacion
 import com.fime.ui.amortizacion.ContrasenaPdfDialog
 import com.fime.ui.amortizacion.ElegirTarjetaDialog
+import com.fime.ui.categorias.CompraDelBloque
+import com.fime.ui.categorias.ComprasDelBloqueSheet
 import com.fime.ui.categorias.GestionCategoriasSheet
 import com.fime.ui.categorias.ObjetoACategorizar
 import com.fime.ui.categorias.SelectorCategoriaSheet
@@ -50,6 +53,21 @@ private val PERMISOS_SMS = arrayOf(
     Manifest.permission.RECEIVE_SMS,
     Manifest.permission.READ_SMS,
 )
+
+/**
+ * Lo que se pide de una sola vez al activar la captura: los SMS y, desde Android
+ * 13, el permiso de notificaciones para poder confirmar cada movimiento.
+ *
+ * Van juntos porque la notificación solo existe cuando hay captura de SMS, y
+ * pedirla por separado obligaría a un segundo botón para algo secundario. Antes
+ * de Android 13 las notificaciones no se piden: el permiso ni existe.
+ */
+private val PERMISOS_AL_ACTIVAR: Array<String> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        PERMISOS_SMS + Manifest.permission.POST_NOTIFICATIONS
+    } else {
+        PERMISOS_SMS
+    }
 
 /**
  * Tipos MIME de Excel. Se aceptan varios porque el proveedor de archivos no
@@ -101,6 +119,7 @@ class MainActivity : ComponentActivity() {
                 val excelParaCompartir by exportarVm.archivoParaCompartir
                     .collectAsStateWithLifecycle()
                 val compartido by extractoCompartido.collectAsStateWithLifecycle()
+                val mensajeCuentas by cuentasVm.mensaje.collectAsStateWithLifecycle()
 
                 val context = LocalContext.current
                 var mostrarRegistro by remember { mutableStateOf(false) }
@@ -110,6 +129,14 @@ class MainActivity : ComponentActivity() {
                 var categorizando by remember { mutableStateOf<ObjetoACategorizar?>(null) }
                 var gestionandoCategorias by remember { mutableStateOf(false) }
                 var deudaAbierta by remember { mutableStateOf<Long?>(null) }
+                // Los movimientos que componen el bloque de "Compras a una cuota"
+                // que el usuario abrió. Se guardan los ids y no las compras ya
+                // resueltas para que la hoja siga al dato: al cambiar una etiqueta
+                // la lista se redibuja con la nueva sin cerrarse.
+                var bloqueAbierto by remember { mutableStateOf<List<Long>?>(null) }
+                // Entradas o salidas de la cuenta que el usuario abrió, con el
+                // título ya resuelto: la hoja sirve para los dos casos.
+                var flujoAbierto by remember { mutableStateOf<Pair<String, List<Long>>?>(null) }
 
                 // Un extracto compartido se importa solo y lleva a Amortización,
                 // que es donde el usuario va a ver el efecto.
@@ -235,6 +262,10 @@ class MainActivity : ComponentActivity() {
                                         onMoverMes = cuentasVm::moverMes,
                                         onMesActual = cuentasVm::volverAlMesActual,
                                         onRecategorizar = { categorizando = it },
+                                        onAbrirBloque = { bloqueAbierto = it },
+                                        onAbrirFlujo = { titulo, ids ->
+                                            flujoAbierto = titulo to ids
+                                        },
                                         onAbrirDeuda = { deudaAbierta = it },
                                         onGestionarCategorias = {
                                             gestionandoCategorias = true
@@ -269,12 +300,15 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onRegistroManual = { mostrarRegistro = true },
                                 importando = estadoAmortizacion.importando,
-                                mensaje = estadoAmortizacion.mensaje ?: estadoExportar.mensaje,
+                                mensaje = estadoAmortizacion.mensaje
+                                    ?: estadoExportar.mensaje
+                                    ?: mensajeCuentas,
                                 onMensajeMostrado = {
                                     // Descartar el que ya era null no hace nada,
                                     // así que no hace falta saber cuál se mostró.
                                     amortizacionVm.descartarMensaje()
                                     exportarVm.descartarMensaje()
+                                    cuentasVm.descartarMensaje()
                                 },
                             )
                         }
@@ -322,6 +356,65 @@ class MainActivity : ComponentActivity() {
                                     },
                                 )
                             }
+
+                        bloqueAbierto?.let { ids ->
+                            val compras = ids
+                                .mapNotNull { estadoCuentas.movimientoPorId[it] }
+                                .sortedByDescending { it.valor }
+                                .map { m ->
+                                    CompraDelBloque(
+                                        movimientoId = m.id,
+                                        comercio = m.contraparte,
+                                        valor = m.valor,
+                                        fechaHora = m.fechaHora,
+                                        categoriaId = estadoCuentas.categorizador.de(m),
+                                    )
+                                }
+
+                            ComprasDelBloqueSheet(
+                                titulo = "Compras a una cuota",
+                                compras = compras,
+                                categorias = estadoCuentas.categorias,
+                                onCerrar = { bloqueAbierto = null },
+                                onElegirCompra = { compra ->
+                                    categorizando = ObjetoACategorizar.Compra(
+                                        movimientoId = compra.movimientoId,
+                                        comercio = compra.comercio,
+                                        categoriaActual = compra.categoriaId,
+                                    )
+                                },
+                            )
+                        }
+
+                        flujoAbierto?.let { (titulo, ids) ->
+                            val movs = ids
+                                .mapNotNull { estadoCuentas.movimientoPorId[it] }
+                                .sortedByDescending { it.valor }
+                                .map { m ->
+                                    CompraDelBloque(
+                                        movimientoId = m.id,
+                                        comercio = m.contraparte,
+                                        valor = m.valor,
+                                        fechaHora = m.fechaHora,
+                                        categoriaId = estadoCuentas.categorizador.de(m),
+                                    )
+                                }
+
+                            ComprasDelBloqueSheet(
+                                titulo = titulo,
+                                compras = movs,
+                                categorias = estadoCuentas.categorias,
+                                onCerrar = { flujoAbierto = null },
+                                onElegirCompra = { mov ->
+                                    categorizando = ObjetoACategorizar.Compra(
+                                        movimientoId = mov.movimientoId,
+                                        comercio = mov.comercio,
+                                        categoriaActual = mov.categoriaId,
+                                    )
+                                },
+                                sujeto = "movimientos",
+                            )
+                        }
 
                         categorizando?.let { objeto ->
                             SelectorCategoriaSheet(
@@ -374,6 +467,16 @@ class MainActivity : ComponentActivity() {
                                 onImportarArchivo = {
                                     mostrarRegistro = false
                                     selectorExtracto.launch(TIPOS_EXCEL)
+                                },
+                                // En el sabor sin SMS el botón ni aparece: sin
+                                // permiso de lectura no habría nada que releer.
+                                onProcesarSms = if (BuildConfig.SMS_HABILITADO) {
+                                    {
+                                        mostrarRegistro = false
+                                        cuentasVm.procesarSmsRecientes(context)
+                                    }
+                                } else {
+                                    null
                                 },
                                 onGuardar = { instrumentoId, tipo, valor, descripcion, categoria ->
                                     cuentasVm.registrarManual(
@@ -458,8 +561,33 @@ private fun ConPermisosSms(
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { resultados ->
-        tienePermiso = resultados.values.all { it }
+        // Solo cuentan los de SMS: negar las notificaciones no debe dejar la
+        // captura como si estuviera apagada, porque sigue funcionando.
+        tienePermiso = PERMISOS_SMS.all { resultados[it] == true }
     }
 
-    contenido(tienePermiso) { launcher.launch(PERMISOS_SMS) }
+    // Quien ya venía usando la captura nunca vuelve a pulsar el botón, así que
+    // por ahí no llegaría a pedirse el permiso de notificaciones y los avisos de
+    // movimiento no aparecerían nunca —sin error visible, que es lo peor—. Se
+    // pide una vez al abrir, y solo si la captura ya está encendida: fuera de ese
+    // caso no habría nada que notificar.
+    val notificador = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { /* Negarlo no rompe nada: el movimiento se registra igual, sin aviso. */ }
+
+    LaunchedEffect(tienePermiso) {
+        if (tienePermiso && faltaElPermisoDeNotificaciones(context)) {
+            notificador.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    contenido(tienePermiso) { launcher.launch(PERMISOS_AL_ACTIVAR) }
 }
+
+/** Antes de Android 13 el permiso no existe y las notificaciones salen solas. */
+private fun faltaElPermisoDeNotificaciones(context: android.content.Context): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) != PackageManager.PERMISSION_GRANTED

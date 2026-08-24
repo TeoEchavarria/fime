@@ -18,8 +18,9 @@ import com.fime.domain.categorias.Categorizador
 object Obligaciones {
 
     /**
-     * @param tasaMensual tasa del producto, que se aplica a las diferidas.
-     *   Las compras a una cuota van al 0 %: el banco no las financia.
+     * @param tasaMensual tasa del producto. Solo se usa como respaldo: manda la
+     *   tasa que el extracto reporta para **cada compra**. Las compras a una
+     *   cuota van al 0 %: el banco no las financia.
      */
     /**
      * @param cuotasYaPagadas cuántas cuotas posteriores al extracto ya se
@@ -55,6 +56,15 @@ object Obligaciones {
         categorizador: Categorizador = Categorizador(),
         cuotasYaPagadas: Int = 0,
     ): Obligacion? {
+        // La tasa vive en la COMPRA, no en la tarjeta. El extracto la reporta
+        // compra por compra y no todas pagan lo mismo: en la Blue las tres de
+        // MERCADO PAGO venían a 0 % —las "3 cuotas sin interés"— y en la Gold
+        // convivían cinco tasas entre 1,8311 % y 2,1285 %. Aplicarle a todas la
+        // nominal de la tarjeta inflaba el mínimo de la Blue en $12.102, que era
+        // exactamente toda su diferencia contra la cifra del banco.
+        //
+        // La del producto queda de respaldo: los movimientos que llegan por SMS
+        // no traen tasa, y ahí lo prudente es suponer la más cara.
         val total = m.cuotaTotal ?: return null
         val actual = m.cuotaActual ?: return null
         val cuota = m.valorCuota ?: return null
@@ -71,7 +81,7 @@ object Obligaciones {
             instrumentoId = m.instrumentoId,
             cuotaCapital = cuota,
             cuotasRestantes = restantes,
-            tasaMensual = tasaMensual,
+            tasaMensual = m.interesMensual ?: tasaMensual,
             cuotasTotales = total,
             categoriaId = categorizador.de(m),
         )

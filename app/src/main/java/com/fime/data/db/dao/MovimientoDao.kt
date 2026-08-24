@@ -133,6 +133,9 @@ interface MovimientoDao {
     @Update
     suspend fun actualizar(movimiento: Movimiento)
 
+    @Update
+    suspend fun actualizarTodos(movimientos: List<Movimiento>)
+
     /**
      * Marca en qué se fue esta compra.
      *

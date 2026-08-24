@@ -39,6 +39,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
             instrumentos = app.container.instrumentos,
             movimientos = app.container.movimientos,
             noReconocidos = app.container.smsNoReconocidoDao,
+            statements = app.container.statements,
         )
 
         // onReceive corre en el hilo principal y el receptor se destruye al volver:
@@ -52,6 +53,22 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                     procesador.procesar(remitente, cuerpo, recibidoEn)
                 }
                 loguear(resultado)
+
+                // Solo se avisa de lo que efectivamente entró: un duplicado o un
+                // SMS no reconocido no cambian nada que el usuario deba mirar ya.
+                when (resultado) {
+                    is ResultadoSms.Registrado ->
+                        NotificadorSms(context.applicationContext).avisar(resultado)
+
+                    // Un formato que el parser no cubre se avisa igual: es un
+                    // movimiento real que no quedó registrado, y enterarse hoy
+                    // permite anotarlo a mano en vez de descubrir el hueco al
+                    // cuadrar el extracto.
+                    ResultadoSms.NoReconocido ->
+                        NotificadorSms(context.applicationContext).avisarNoReconocido(cuerpo)
+
+                    else -> Unit
+                }
             } catch (e: Exception) {
                 // Un SMS mal formado no puede tumbar la recepción de los siguientes.
                 Log.e(TAG, "Error procesando SMS", e)

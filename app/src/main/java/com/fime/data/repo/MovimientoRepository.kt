@@ -61,18 +61,55 @@ class MovimientoRepository(
 
         // Se lee lo guardado una sola vez por lote: hacerlo por fila convertiría
         // una importación de 300 movimientos en 300 consultas.
-        val ocupadas = clavesGuardadas(movimientos.map { it.instrumentoId }.distinct())
+        val guardados = guardadosPorClave(movimientos.map { it.instrumentoId }.distinct())
         val contador = mutableMapOf<String, Int>()
-        val nuevos = conHuella.filter { claveDeFecha(it, contador) !in ocupadas }
+
+        val nuevos = mutableListOf<Movimiento>()
+        val refrescados = mutableListOf<Movimiento>()
+
+        conHuella.forEach { entrante ->
+            val yaEstaba = guardados[claveDeFecha(entrante, contador)]
+            when {
+                yaEstaba == null -> nuevos += entrante
+                // El duplicado no se descarta sin más: si el que llega viene de un
+                // extracto, trae datos que el guardado no puede tener. Descartarlo
+                // dejaba una compra ya facturada marcada como "sin facturar" —y el
+                // saldo la sumaba encima del corte, $872.431 de más en la Gold— y
+                // congelaba el plan de cuotas del extracto anterior, así que una
+                // compra rediferida de 12 a 42 cuotas seguía cobrándose a 12.
+                entrante.conciliado -> refrescados += yaEstaba.refrescadoCon(entrante)
+            }
+        }
 
         val ids = dao.insertarTodos(nuevos)
         val insertados = ids.count { it != -1L }
+        if (refrescados.isNotEmpty()) dao.actualizarTodos(refrescados)
 
         return ResultadoImportacion(
             nuevos = insertados,
             duplicados = conHuella.size - insertados,
         )
     }
+
+    /**
+     * Lo guardado que el extracto puede corregir, indexado por su clave de fecha.
+     *
+     * Solo se tocan los campos que el banco certifica. La categoría **no** entra:
+     * es del usuario, y reimportar el extracto no puede borrar una corrección
+     * suya. La fecha y el valor tampoco, porque son la clave de de-duplicación:
+     * cambiarlas haría que el mismo movimiento dejara de reconocerse.
+     */
+    private fun Movimiento.refrescadoCon(delExtracto: Movimiento): Movimiento = copy(
+        statementId = delExtracto.statementId ?: statementId,
+        numeroAutorizacion = delExtracto.numeroAutorizacion ?: numeroAutorizacion,
+        cuotaActual = delExtracto.cuotaActual ?: cuotaActual,
+        cuotaTotal = delExtracto.cuotaTotal ?: cuotaTotal,
+        valorCuota = delExtracto.valorCuota ?: valorCuota,
+        interesMensual = delExtracto.interesMensual ?: interesMensual,
+        interesAnual = delExtracto.interesAnual ?: interesAnual,
+        saldoPendiente = delExtracto.saldoPendiente ?: saldoPendiente,
+        conciliado = true,
+    )
 
     /**
      * Claves de fecha que ya ocupa lo guardado.
@@ -86,11 +123,14 @@ class MovimientoRepository(
      * Se calculan al vuelo para no depender de que las filas viejas las tengan
      * almacenadas.
      */
-    private suspend fun clavesGuardadas(instrumentos: List<Long>): Set<String> {
+    private suspend fun clavesGuardadas(instrumentos: List<Long>): Set<String> =
+        guardadosPorClave(instrumentos).keys
+
+    /** Lo mismo que [clavesGuardadas], pero conservando la fila para poder corregirla. */
+    private suspend fun guardadosPorClave(instrumentos: List<Long>): Map<String, Movimiento> {
         val contador = mutableMapOf<String, Int>()
         return dao.deInstrumentos(instrumentos)
-            .map { claveDeFecha(it, contador) }
-            .toSet()
+            .associateBy { claveDeFecha(it, contador) }
     }
 
     /**

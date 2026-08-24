@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.fime.data.db.dao.SmsNoReconocidoDao
+import com.fime.sms.LectorSmsRecientes
+import com.fime.sms.ResultadoSms
+import com.fime.sms.SmsProcessor
 import com.fime.data.db.entity.Categoria
 import com.fime.data.db.entity.FuenteMovimiento
 import com.fime.data.db.entity.Instrumento
@@ -22,9 +25,12 @@ import com.fime.domain.SaldoDerivado
 import com.fime.domain.categorias.Categorizador
 import com.fime.domain.mensual.CalendarioMensual
 import com.fime.domain.mensual.Distribucion
+import com.fime.domain.mensual.FlujoDeCuenta
+import com.fime.domain.mensual.FlujoDeCuentas
 import com.fime.domain.mensual.MesDelPlan
 import com.fime.domain.simulador.ConstructorPortafolio
 import com.fime.domain.simulador.Portafolio
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -123,9 +130,27 @@ data class EstadoCuentas(
     /** 0 = mes en curso. Ver `CalendarioMensual`. */
     val desplazamiento: Int = 0,
     val mes: MesDelPlan? = null,
+    /** Lo que entró y salió de cada cuenta en el mes que se está mirando. */
+    val flujoDeCuentas: List<FlujoDeCuenta> = emptyList(),
     val distribucionDelMes: Distribucion = Distribucion.VACIA,
     val distribucionGlobal: Distribucion = Distribucion.VACIA,
     val categorias: List<Categoria> = emptyList(),
+    /**
+     * Todos los movimientos indexados por id, **sin truncar**.
+     *
+     * [movimientos] se recorta a 200 para la lista de pantalla, y las hojas que
+     * desglosan un bloque agregado resolvían contra ese recorte: "Compras a una
+     * cuota" decía 17 compras cuando eran 25, y las salidas de la cuenta se
+     * quedaban sin las más grandes. Un bloque tiene que poder abrirse completo
+     * por viejo que sea lo que resume.
+     */
+    val movimientoPorId: Map<Long, Movimiento> = emptyMap(),
+    /**
+     * Resuelve la categoría de una compra con las reglas del usuario aplicadas.
+     * La necesita el listado de un bloque agregado, que dibuja compras sueltas
+     * que no pasaron por el modelo de deuda.
+     */
+    val categorizador: Categorizador = Categorizador(),
 ) {
     val instrumentos: List<InstrumentoConSaldo> get() = tarjetas + creditos + cuentas
 
@@ -150,6 +175,7 @@ private data class Base(
     val extractos: List<Statement> = emptyList(),
     val sinReconocer: Int = 0,
     val categorias: List<Categoria> = emptyList(),
+    val categorizador: Categorizador = Categorizador(),
 )
 
 class CuentasViewModel(
@@ -157,11 +183,69 @@ class CuentasViewModel(
     private val movimientosRepo: MovimientoRepository,
     private val statementsRepo: StatementRepository,
     private val categoriasRepo: CategoriaRepository,
-    noReconocidosDao: SmsNoReconocidoDao,
+    private val noReconocidosDao: SmsNoReconocidoDao,
 ) : ViewModel() {
 
     private val vista = MutableStateFlow(Vista.MES)
     private val desplazamiento = MutableStateFlow(0)
+
+    /** Resultado de releer los SMS, para mostrarlo y descartarlo. */
+    private val _mensaje = MutableStateFlow<String?>(null)
+    val mensaje: StateFlow<String?> = _mensaje
+
+    fun descartarMensaje() {
+        _mensaje.value = null
+    }
+
+    /**
+     * Relee los SMS recientes del teléfono y registra lo que se haya perdido.
+     *
+     * Existe porque el receptor en vivo no es infalible: un formato que el parser
+     * no cubría en su momento, la app recién instalada, el permiso concedido
+     * después. Lo ya registrado no se duplica —la de-duplicación lo descarta— así
+     * que se puede pulsar tantas veces como se quiera sin miedo.
+     */
+    fun procesarSmsRecientes(context: android.content.Context) {
+        viewModelScope.launch {
+            val procesador = SmsProcessor(
+                instrumentos = instrumentosRepo,
+                movimientos = movimientosRepo,
+                noReconocidos = noReconocidosDao,
+                statements = statementsRepo,
+            )
+
+            val mensajes = withContext(Dispatchers.IO) {
+                LectorSmsRecientes.leer(context)
+            }
+
+            var registrados = 0
+            var duplicados = 0
+            var sinReconocer = 0
+
+            mensajes.forEach { sms ->
+                when (procesador.procesar(sms.remitente, sms.cuerpo, sms.recibidoEn)) {
+                    is ResultadoSms.Registrado -> registrados++
+                    ResultadoSms.Duplicado -> duplicados++
+                    ResultadoSms.NoReconocido -> sinReconocer++
+                    ResultadoSms.Ignorado -> Unit
+                }
+            }
+
+            _mensaje.value = when {
+                mensajes.isEmpty() ->
+                    "No pude leer los SMS. Revisa el permiso de mensajes."
+
+                registrados == 0 && sinReconocer == 0 ->
+                    "Nada nuevo: los ${LectorSmsRecientes.DIAS_POR_DEFECTO} últimos días ya estaban al día."
+
+                else -> buildString {
+                    append(if (registrados == 1) "1 movimiento nuevo" else "$registrados movimientos nuevos")
+                    if (duplicados > 0) append(", $duplicados ya estaban")
+                    if (sinReconocer > 0) append(", $sinReconocer sin reconocer")
+                }
+            }
+        }
+    }
 
     private val base: Flow<Base> = combine(
         instrumentosRepo.observarActivos(),
@@ -254,6 +338,7 @@ class CuentasViewModel(
             extractos = todosLosExtractos,
             sinReconocer = sinReconocer,
             categorias = categorias,
+            categorizador = categorizador,
         )
     }
 
@@ -269,6 +354,14 @@ class CuentasViewModel(
             movimientos = datos.movimientos,
         )
 
+        val saldos = datos.conSaldo.associate { it.instrumento.id to it.derivado.valor }
+        val flujo = FlujoDeCuentas.delMes(
+            cuentas = datos.conSaldo.map { it.instrumento },
+            movimientos = datos.movimientos,
+            mes = mes.mes,
+            saldoDe = { saldos[it] ?: 0.0 },
+        )
+
         EstadoCuentas(
             resumen = datos.resumen,
             tarjetas = datos.conSaldo.filter { it.esTarjeta },
@@ -281,7 +374,10 @@ class CuentasViewModel(
             mes = mes,
             distribucionDelMes = Distribucion.delMes(mes),
             distribucionGlobal = Distribucion.deLaDeuda(datos.resumen),
+            flujoDeCuentas = flujo,
+            movimientoPorId = datos.movimientos.associateBy { it.id },
             categorias = datos.categorias,
+            categorizador = datos.categorizador,
         )
     }.stateIn(
         scope = viewModelScope,

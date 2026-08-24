@@ -175,16 +175,41 @@ object CalculadoraSaldo {
             return sinAncla(movimientos, "Sin extracto del crédito")
         }
 
-        val saldo = ancla.saldoTotal ?: ancla.saldoCapital ?: 0.0
+        // Manda el capital, no el saldo total: el total incluye intereses y
+        // seguros que aún no se han causado, así que no es lo que se debe hoy.
+        // Además es lo que usa `ConstructorPortafolio` para proyectar, y cuando
+        // los dos elegían distinto el mismo crédito mostraba $21.384.460 en su
+        // tarjeta y sumaba $21.080.334 al total de la deuda.
+        val saldo = ancla.saldoCapital ?: ancla.saldoTotal ?: 0.0
         val abonos = movimientos.filter {
             it.tipo == TipoMovimiento.ABONO && it.fechaHora > ancla.periodoFin
         }
         val abonado = abonos.sumOf { it.valor }
 
+        // De la cuota, solo amortiza lo que sobra después de intereses y seguros.
+        // Descontarla entera daba una deuda 330.712 MENOR que la real en un
+        // crédito cuya cuota de 467.188 se va íntegra en 313.740 de intereses y
+        // 153.448 de seguro: cero a capital, por mucho que se pague puntual.
+        // La proporción sale del propio extracto, no de la tasa nominal.
+        val fraccionQueAmortiza = if (ancla.pagoMinimo > 0.0) {
+            ((ancla.pagoMinimo - ancla.interesesCorrientes - ancla.otrosCargos) / ancla.pagoMinimo)
+                .coerceIn(0.0, 1.0)
+        } else {
+            1.0
+        }
+        val amortizado = abonado * fraccionQueAmortiza
+
         val terminos = buildList {
             add(TerminoSaldo("Saldo del extracto", saldo, fechaCorta(ancla.periodoFin)))
             if (abonado > 0) {
-                add(TerminoSaldo("Abonos posteriores", -abonado, "${abonos.size} abonos"))
+                add(
+                    TerminoSaldo(
+                        "Abonos posteriores",
+                        -amortizado,
+                        "${abonos.size} abonos; solo amortiza el " +
+                            "%.0f %% de la cuota".format(fraccionQueAmortiza * 100),
+                    )
+                )
             }
         }
 
@@ -198,7 +223,7 @@ object CalculadoraSaldo {
         }
 
         return SaldoDerivado(
-            valor = (saldo - abonado).coerceAtLeast(0.0),
+            valor = (saldo - amortizado).coerceAtLeast(0.0),
             confianza = confianza(ancla.periodoFin, abonos, hoy),
             fechaReferencia = abonos.maxOfOrNull { it.fechaHora } ?: ancla.periodoFin,
             terminos = terminos,
@@ -226,6 +251,13 @@ object CalculadoraSaldo {
     }
 
     private fun confianza(corte: Long, delta: List<Movimiento>, hoy: Long): Confianza {
+        // Un ancla vieja no se rejuvenece porque encima haya movimientos nuevos.
+        // Midiendo solo el delta, un crédito anclado en un extracto de hace 83
+        // días se presentaba como ALTA por un único pago registrado la semana
+        // pasada: el pago es reciente, pero el saldo del que parte no lo es.
+        val diasDelAncla = (hoy - corte) / UN_DIA_MS
+        if (diasDelAncla > DIAS_PARA_STALE) return Confianza.STALE
+
         val ultimoDato = delta.maxOfOrNull { it.fechaHora } ?: corte
         val dias = (hoy - ultimoDato) / UN_DIA_MS
 

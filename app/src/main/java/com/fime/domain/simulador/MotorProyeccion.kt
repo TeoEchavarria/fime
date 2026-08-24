@@ -85,6 +85,9 @@ object MotorProyeccion {
         presupuestoMensual: Double = 0.0,
     ): Proyeccion {
         val restantes = snapshot.obligaciones.map { it.cuotasRestantes }.toMutableList()
+        // Cortes que faltan para que cada deuda empiece a cobrarse. Una compra
+        // posterior al corte vigente no entra en el mínimo de este mes.
+        val gracia = snapshot.obligaciones.map { it.mesesDeGracia }.toMutableList()
         val creditos = snapshot.creditos.map { it.saldoCapital }.toMutableList()
 
         val meses = mutableListOf<MesProyectado>()
@@ -98,6 +101,8 @@ object MotorProyeccion {
             snapshot.obligaciones.forEachIndexed { i, o ->
                 val r = restantes[i]
                 if (r <= 0) return@forEachIndexed
+                // Se debe, pero todavía no se cobra: no aporta cuota este mes.
+                if (gracia[i] > 0) return@forEachIndexed
                 vivas++
                 capital += o.cuotaCapital
                 // El saldo del mes es lo que aún queda por amortizar.
@@ -122,7 +127,9 @@ object MotorProyeccion {
                 creditos[i] = saldo - amortiza
             }
 
-            val quedaAlgo = vivas > 0 || creditos.any { it > 0.005 }
+            // Cuenta lo que se debe, no lo que se cobra: si lo único que queda
+            // está en gracia, el plan sigue vivo y el corte llega el mes que viene.
+            val quedaAlgo = restantes.any { it > 0 } || creditos.any { it > 0.005 }
             if (!quedaAlgo) break
 
             // La cuota de manejo se cobra mientras el producto exista; los
@@ -138,7 +145,9 @@ object MotorProyeccion {
             }
 
             val saldoCierre = snapshot.obligaciones.mapIndexed { i, o ->
-                o.cuotaCapital * (restantes[i] - 1).coerceAtLeast(0)
+                // La que está en gracia no amortizó nada: cierra con todo su saldo.
+                val tras = if (gracia[i] > 0) restantes[i] else restantes[i] - 1
+                o.cuotaCapital * tras.coerceAtLeast(0)
             }.sum() + creditos.sum()
 
             meses += MesProyectado(
@@ -153,7 +162,10 @@ object MotorProyeccion {
             )
 
             interesAcumulado += interes + interesCredito
-            for (i in restantes.indices) if (restantes[i] > 0) restantes[i]--
+            for (i in restantes.indices) {
+                // Primero se consume la gracia; solo después empieza a amortizar.
+                if (gracia[i] > 0) gracia[i]-- else if (restantes[i] > 0) restantes[i]--
+            }
         }
 
         return Proyeccion(

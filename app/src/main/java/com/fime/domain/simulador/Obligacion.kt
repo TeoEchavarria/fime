@@ -41,6 +41,26 @@ data class Obligacion(
     val cuotasTotales: Int? = null,
     /** En qué se fue esta compra. Ver `Categorizador`. */
     val categoriaId: Long = com.fime.data.db.entity.Categoria.VARIOS,
+    /**
+     * Movimientos que componen un bloque agregado, cuando lo es.
+     *
+     * Vacío en una compra diferida, que ya **es** un movimiento. Lleno en
+     * "Compras a una cuota", que resume varias: sin esta lista el bloque es un
+     * monto ciego que solo se puede etiquetar entero, y el usuario no puede
+     * decir que el mercado es Alimentación y el cine es Ocio.
+     */
+    val componentes: List<Long> = emptyList(),
+    /**
+     * Cortes que faltan para que esta deuda empiece a cobrarse.
+     *
+     * Una compra hecha **después** del corte vigente no entra en ese corte: el
+     * banco la factura en el siguiente. Sin esto, una compra del 17 de agosto
+     * caía dentro del mínimo del corte del 15, que ya estaba cerrado.
+     *
+     * No cambia cuánto se debe, solo cuándo se cobra: [saldoPendiente] sigue
+     * siendo el capital íntegro desde el primer día.
+     */
+    val mesesDeGracia: Int = 0,
 ) {
     /** Capital que falta por pagar: `c · r`. */
     val saldoPendiente: Double get() = cuotaCapital * cuotasRestantes

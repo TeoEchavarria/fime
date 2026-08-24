@@ -67,6 +67,8 @@ fun CuentasScreen(
     onMoverMes: (Int) -> Unit = {},
     onMesActual: () -> Unit = {},
     onRecategorizar: (ObjetoACategorizar) -> Unit = {},
+    onAbrirBloque: (List<Long>) -> Unit = {},
+    onAbrirFlujo: (titulo: String, ids: List<Long>) -> Unit = { _, _ -> },
     onAbrirDeuda: (obligacionId: Long) -> Unit = {},
     onGestionarCategorias: () -> Unit = {},
 ) {
@@ -103,6 +105,8 @@ fun CuentasScreen(
                 onMoverMes = onMoverMes,
                 onMesActual = onMesActual,
                 onRecategorizar = onRecategorizar,
+                onAbrirBloque = onAbrirBloque,
+                onAbrirFlujo = onAbrirFlujo,
                 onAbrirDeuda = onAbrirDeuda,
                 onGestionarCategorias = onGestionarCategorias,
             )
@@ -127,6 +131,8 @@ private fun LazyListScope.vistaMensual(
     onMoverMes: (Int) -> Unit,
     onMesActual: () -> Unit,
     onRecategorizar: (ObjetoACategorizar) -> Unit,
+    onAbrirBloque: (List<Long>) -> Unit,
+    onAbrirFlujo: (titulo: String, ids: List<Long>) -> Unit,
     onAbrirDeuda: (obligacionId: Long) -> Unit,
     onGestionarCategorias: () -> Unit,
 ) {
@@ -144,6 +150,15 @@ private fun LazyListScope.vistaMensual(
     }
 
     item { ResumenDelMes(mes) }
+
+    items(estado.flujoDeCuentas, key = { "c${it.instrumentoId}" }) { flujo ->
+        FlujoDeCuentaCard(
+            flujo = flujo,
+            color = estado.colorDe(flujo.instrumentoId),
+            onAbrirEntradas = { onAbrirFlujo("Entró en ${flujo.nombre}", flujo.entradas) },
+            onAbrirSalidas = { onAbrirFlujo("Salió de ${flujo.nombre}", flujo.salidas) },
+        )
+    }
 
     if (mes.hayAlgo) {
         item { Encabezado("Cómo se llega a ese monto") }
@@ -165,6 +180,8 @@ private fun LazyListScope.vistaMensual(
                         )
                     )
                 },
+                onAbrirBloque = { cuota -> onAbrirBloque(cuota.componentes) },
+                onAbrirComprasDelCorte = onAbrirBloque,
                 onAbrirDeuda = { cuota -> onAbrirDeuda(cuota.obligacionId) },
                 onCategorizarProducto = {
                     onRecategorizar(

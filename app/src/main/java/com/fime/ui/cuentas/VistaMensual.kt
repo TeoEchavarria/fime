@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.fime.data.db.entity.Categoria
 import com.fime.domain.mensual.CuotaDelMes
+import com.fime.domain.mensual.FlujoDeCuenta
 import com.fime.domain.mensual.Distribucion
 import com.fime.domain.mensual.MesDelPlan
 import com.fime.domain.mensual.ProductoDelMes
@@ -200,6 +201,9 @@ fun ProductoDelMesCard(
     expandido: Boolean,
     onExpandir: () -> Unit,
     onRecategorizarCompra: (CuotaDelMes) -> Unit,
+    onAbrirBloque: (CuotaDelMes) -> Unit,
+    /** El residuo del corte no es una cuota del modelo: son sus compras crudas. */
+    onAbrirComprasDelCorte: (List<Long>) -> Unit,
     onAbrirDeuda: (CuotaDelMes) -> Unit,
     onCategorizarProducto: () -> Unit,
 ) {
@@ -273,10 +277,19 @@ fun ProductoDelMesCard(
                     // Solo se abre lo que nació de un movimiento real. Un bloque
                     // agregado —"compras a una cuota"— no es una compra concreta:
                     // no tiene plan que reconstruir ni etiqueta que corregir.
-                    onDetalle = if (cuota.movimientoId != null) {
-                        { onAbrirDeuda(cuota) }
-                    } else {
-                        null
+                    // Una compra concreta abre su plan de cuotas; un bloque
+                    // agregado abre las compras que resume, que es lo único que
+                    // se puede mirar dentro de él.
+                    onDetalle = when {
+                        cuota.movimientoId != null -> {
+                            { onAbrirDeuda(cuota) }
+                        }
+
+                        cuota.componentes.isNotEmpty() -> {
+                            { onAbrirBloque(cuota) }
+                        }
+
+                        else -> null
                     },
                     onCategoria = if (cuota.movimientoId != null) {
                         { onRecategorizarCompra(cuota) }
@@ -300,10 +313,16 @@ fun ProductoDelMesCard(
             // error de la app en vez de cómo factura la tarjeta.
             val sinExplicar = producto.noExplicadoPorElDetalle
             if (sinExplicar > 0.005) {
-                FilaSimple(
+                FilaFlujo(
                     titulo = "Compras a una cuota",
-                    subtitulo = "el corte las cobra completas",
-                    valor = sinExplicar.comoPesos(),
+                    subtitulo = if (producto.comprasDelCorte.isEmpty()) {
+                        "el corte las cobra completas"
+                    } else {
+                        "${producto.comprasDelCorte.size} compras · el corte las cobra completas"
+                    },
+                    valor = sinExplicar,
+                    onClick = { onAbrirComprasDelCorte(producto.comprasDelCorte) }
+                        .takeIf { producto.comprasDelCorte.isNotEmpty() },
                 )
             }
         }
@@ -321,6 +340,118 @@ private fun detalleDe(producto: ProductoDelMes): String = buildString {
     }
     if (producto.certificado != null) append(" · de tu extracto")
     if (producto.pagado > 0.005) append(" · abonaste ${producto.pagado.comoPesos()}")
+}
+
+/**
+ * La cuenta de ahorros dentro del mes: con qué se cuenta y por dónde se movió.
+ *
+ * Va en la vista del mes y no solo en la global porque la pregunta que se hace
+ * aquí es si la plata alcanza: ver "tienes que pagar $2.283.327" sin saber que
+ * hay $772.098 en la cuenta deja la mitad de la respuesta.
+ *
+ * El saldo se rotula "hoy" a propósito. Es el saldo actual, no el del cierre del
+ * mes que se esté mirando, y en un mes pasado decir lo contrario sería falso.
+ */
+@Composable
+fun FlujoDeCuentaCard(
+    flujo: FlujoDeCuenta,
+    color: Color,
+    onAbrirEntradas: () -> Unit,
+    onAbrirSalidas: () -> Unit,
+) {
+    TarjetaBorde(modifier = Modifier.fillMaxWidth(), color = color) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(flujo.nombre, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Tienes hoy",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = flujo.saldo.comoPesos(),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = color,
+                )
+            }
+
+            if (!flujo.hayMovimiento) {
+                Text(
+                    text = "En este mes no se movió nada en esta cuenta.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                return@Column
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+
+            FilaFlujo(
+                titulo = "Entró este mes",
+                subtitulo = etiquetaConteo(flujo.entradas.size),
+                valor = flujo.totalEntradas,
+                onClick = onAbrirEntradas.takeIf { flujo.entradas.isNotEmpty() },
+            )
+            FilaFlujo(
+                titulo = "Salió este mes",
+                subtitulo = etiquetaConteo(flujo.salidas.size),
+                valor = -flujo.totalSalidas,
+                onClick = onAbrirSalidas.takeIf { flujo.salidas.isNotEmpty() },
+            )
+
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+
+            LineaDato(
+                etiqueta = if (flujo.neto >= 0) "Ahorraste" else "Gastaste de más",
+                valor = kotlin.math.abs(flujo.neto).comoPesos(),
+            )
+        }
+    }
+}
+
+private fun etiquetaConteo(n: Int): String =
+    if (n == 1) "1 movimiento · etiquétalo" else "$n movimientos · etiquétalos"
+
+@Composable
+private fun FilaFlujo(
+    titulo: String,
+    subtitulo: String,
+    valor: Double,
+    onClick: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(titulo, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = subtitulo,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = valor.comoPesos(),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Bold,
+        )
+    }
 }
 
 @Composable

@@ -1,6 +1,7 @@
 package com.fime.domain.simulador
 
 import com.fime.data.db.entity.Categoria
+import com.fime.data.db.entity.FuenteMovimiento
 import com.fime.data.db.entity.Instrumento
 import com.fime.data.db.entity.Movimiento
 import com.fime.data.db.entity.Statement
@@ -9,6 +10,8 @@ import com.fime.data.db.entity.TipoMovimiento
 import com.fime.domain.AmortizationEngine
 import com.fime.domain.CalculadoraSaldo
 import com.fime.domain.categorias.Categorizador
+import java.time.Instant
+import java.time.ZoneId
 import kotlin.math.ceil
 
 /**
@@ -197,9 +200,13 @@ object ConstructorPortafolio {
                 val extracto = extractoDe[producto.id] ?: return@mapNotNull null
                 val movs = porInstrumento[producto.id].orEmpty()
 
-                val capital = extracto.saldoCapital
-                    ?: extracto.saldoTotal
-                    ?: return@mapNotNull null
+                // Por la MISMA derivación que el panel principal. Cuando cada
+                // uno elegía su campo, el mismo crédito mostraba una deuda en su
+                // tarjeta y sumaba otra distinta al total del portafolio.
+                if (extracto.saldoCapital == null && extracto.saldoTotal == null) {
+                    return@mapNotNull null
+                }
+                val capital = saldoVivo(producto, extracto, movs, hoy)
                 val tasa = producto.tasaMensual
                     ?: producto.tasaEfectivaAnual
                         ?.let { AmortizationEngine.mensualDesdeEfectivaAnual(it) }
@@ -292,6 +299,16 @@ object ConstructorPortafolio {
         val cubierto = diferidas.sumOf { it.saldoPendiente }
         val sinDiferir = (deuda - cubierto).coerceAtLeast(0.0)
 
+        // Lo comprado DESPUÉS del próximo corte no cabe en ese corte: el banco lo
+        // factura en el siguiente. Se aparta con un mes de gracia en vez de
+        // cobrarse ya, que era lo que metía una compra del 17 de agosto dentro
+        // del mínimo del corte del 15, cerrado dos días antes.
+        val posteriores = comprasPosterioresAlCorte(extracto, movs)
+        val montoPosterior = posteriores.sumOf { it.valor }.coerceAtMost(sinDiferir)
+        val delCorte = sinDiferir - montoPosterior
+
+        avisarDeLoCapturadoPorSms(tarjeta, movs, avisos)
+
         if (diferidas.isNotEmpty()) {
             // Lo que no está diferido son compras a una cuota y cargos ya
             // causados: el banco los cobra completos en el próximo corte, al 0 %.
@@ -299,11 +316,15 @@ object ConstructorPortafolio {
             // se cobra al próximo corte. Así, si faltan movimientos por importar,
             // el plan sale *más* exigente y nunca más corto de lo real, que es el
             // error peligroso.
-            return if (sinDiferir > 0.005) {
-                diferidas + sinDiferirPorCategoria(tarjeta, movs, sinDiferir, categorizador)
-            } else {
-                diferidas
-            }
+            return diferidas +
+                (
+                    if (delCorte > 0.005) {
+                        sinDiferirPorCategoria(tarjeta, extracto, movs, delCorte, categorizador)
+                    } else {
+                        emptyList()
+                    }
+                    ) +
+                aunNoFacturadas(tarjeta, posteriores, montoPosterior, categorizador)
         }
 
         return listOf(inferidaDelMinimo(tarjeta, extracto, deuda, tasa, avisos))
@@ -321,23 +342,37 @@ object ConstructorPortafolio {
      */
     private fun sinDiferirPorCategoria(
         tarjeta: Instrumento,
+        extracto: Statement?,
         movs: List<Movimiento>,
         monto: Double,
         categorizador: Categorizador,
     ): List<Obligacion> {
-        val aUnaCuota = movs
-            .filter { it.tipo.signo > 0 && (it.cuotaTotal ?: 1) <= 1 }
-            .groupBy { categorizador.de(it) }
-            .mapValues { (_, compras) -> compras.sumOf { it.valor } }
-            .filterValues { it > 0.005 }
+        // Solo las del ciclo que se está cobrando. Repartir el residuo de este
+        // corte usando compras de hace seis meses mandaba plata a categorías que
+        // este mes no compraron nada, y llenaba el listado de compras viejas que
+        // el usuario ya no reconoce.
+        val delCiclo = movs.filter { m ->
+            m.tipo.signo > 0 &&
+                (m.cuotaTotal ?: 1) <= 1 &&
+                (extracto == null || m.fechaHora > extracto.periodoInicio)
+        }
 
-        val explicado = aUnaCuota.values.sum()
+        val aUnaCuota = delCiclo
+            .groupBy { categorizador.de(it) }
+            .filterValues { compras -> compras.sumOf { it.valor } > 0.005 }
+
+        val explicado = delCiclo.sumOf { it.valor }
         // No se estira lo conocido para cubrir el hueco: si las compras suman
         // menos que el saldo, la diferencia es justamente lo que no se sabe.
         val factor = if (explicado > monto) monto / explicado else 1.0
 
-        val porCategoria = aUnaCuota.map { (categoriaId, valor) ->
-            obligacionSinDiferir(tarjeta, categoriaId, valor * factor)
+        val porCategoria = aUnaCuota.map { (categoriaId, compras) ->
+            obligacionSinDiferir(
+                tarjeta = tarjeta,
+                categoriaId = categoriaId,
+                monto = compras.sumOf { it.valor } * factor,
+                componentes = compras.map { it.id },
+            )
         }
 
         val resto = monto - porCategoria.sumOf { it.valorOriginal }
@@ -346,6 +381,93 @@ object ConstructorPortafolio {
         } else {
             porCategoria
         }
+    }
+
+    /**
+     * Las compras a una cuota que el próximo corte todavía no puede facturar.
+     *
+     * El corte del 15 de agosto cobra lo comprado hasta el 15 de agosto; lo del
+     * 16 en adelante va al corte de septiembre. Se compara contra el corte
+     * siguiente al del extracto, que es el primero que el modelo proyecta.
+     */
+    private fun comprasPosterioresAlCorte(
+        extracto: Statement?,
+        movs: List<Movimiento>,
+    ): List<Movimiento> {
+        val proximoCorte = extracto?.periodoFin?.let { unMesDespues(it) } ?: return emptyList()
+
+        return movs.filter {
+            !it.conciliado &&
+                it.tipo.signo > 0 &&
+                (it.cuotaTotal ?: 1) <= 1 &&
+                it.fechaHora > proximoCorte
+        }
+    }
+
+    /** El mismo día del mes siguiente, respetando meses cortos. */
+    private fun unMesDespues(epochMillis: Long): Long =
+        Instant.ofEpochMilli(epochMillis)
+            .atZone(ZoneId.systemDefault())
+            .plusMonths(1)
+            .toInstant()
+            .toEpochMilli()
+
+    /**
+     * Lo comprado después del corte, apartado para el corte siguiente.
+     *
+     * Se debe desde ya —cuenta en el saldo— pero no se cobra en este mínimo, y
+     * eso es justo lo que expresa [Obligacion.mesesDeGracia].
+     */
+    private fun aunNoFacturadas(
+        tarjeta: Instrumento,
+        compras: List<Movimiento>,
+        monto: Double,
+        categorizador: Categorizador,
+    ): List<Obligacion> {
+        if (monto <= 0.005 || compras.isEmpty()) return emptyList()
+
+        // El monto puede venir recortado por el saldo: se reparte a prorrata para
+        // no inventar deuda que el extracto no respalda.
+        val total = compras.sumOf { it.valor }
+        val factor = if (total > 0.005) monto / total else 0.0
+
+        return compras
+            .groupBy { categorizador.de(it) }
+            .map { (categoriaId, delGrupo) ->
+                obligacionSinDiferir(
+                    tarjeta = tarjeta,
+                    categoriaId = categoriaId,
+                    monto = delGrupo.sumOf { it.valor } * factor,
+                    componentes = delGrupo.map { it.id },
+                    mesesDeGracia = 1,
+                )
+            }
+            .filter { it.valorOriginal > 0.005 }
+    }
+
+    /**
+     * Avisa de lo que entró por SMS sin plan de cuotas conocido.
+     *
+     * El mensaje del banco nunca dice a cuántas cuotas se difirió una compra, así
+     * que el modelo la trata como de una sola cuota y la cobra completa en el
+     * próximo corte. Es el supuesto prudente —nunca acorta el plan— pero puede
+     * inflar el mínimo del mes, y el usuario tiene que poder ver por qué.
+     */
+    private fun avisarDeLoCapturadoPorSms(
+        tarjeta: Instrumento,
+        movs: List<Movimiento>,
+        avisos: MutableList<String>,
+    ) {
+        val porSms = movs.filter {
+            !it.conciliado && it.tipo.signo > 0 && it.fuente == FuenteMovimiento.SMS
+        }
+        if (porSms.isEmpty()) return
+
+        val monto = porSms.sumOf { it.valor }
+        avisos += "De ${tarjeta.alias}, ${"%,.0f".format(monto)} viene de " +
+            "${porSms.size} compras capturadas por SMS: el mensaje del banco no dice " +
+            "a cuántas cuotas se difirieron, así que se cobran completas en el " +
+            "próximo corte. Importa el extracto para repartirlas."
     }
 
     /**
@@ -359,9 +481,17 @@ object ConstructorPortafolio {
         tarjeta: Instrumento,
         categoriaId: Long,
         monto: Double,
+        componentes: List<Long> = emptyList(),
+        mesesDeGracia: Int = 0,
     ) = Obligacion(
-        id = -(tarjeta.id * 1_000 + categoriaId) - 1,
-        descripcion = "Compras a una cuota",
+        // La gracia entra en el id: si no, el bloque de este corte y el del
+        // siguiente compartirían clave cuando caen en la misma categoría.
+        id = -(tarjeta.id * 10_000 + categoriaId * 10 + mesesDeGracia) - 1,
+        descripcion = if (mesesDeGracia > 0) {
+            "Compras del próximo corte"
+        } else {
+            "Compras a una cuota"
+        },
         valorOriginal = monto,
         instrumentoId = tarjeta.id,
         cuotaCapital = monto,
@@ -369,6 +499,8 @@ object ConstructorPortafolio {
         tasaMensual = 0.0,
         cuotasTotales = 1,
         categoriaId = categoriaId,
+        componentes = componentes,
+        mesesDeGracia = mesesDeGracia,
     )
 
     /**

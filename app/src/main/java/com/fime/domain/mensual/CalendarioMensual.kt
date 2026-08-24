@@ -27,6 +27,11 @@ data class CuotaDelMes(
     val movimientoId: Long?,
     /** Comercio, para poder recordar la corrección para todo el comercio. */
     val comercio: String?,
+    /**
+     * Las compras que resume esta fila, cuando resume varias. Es lo que deja
+     * abrir "Compras a una cuota" y etiquetar cada compra por separado.
+     */
+    val componentes: List<Long> = emptyList(),
 ) {
     val total: Double get() = capital + interes
 
@@ -69,6 +74,15 @@ data class ProductoDelMes(
     val pagado: Double = 0.0,
     /** Capital que sigue debiéndose al cerrar el mes. */
     val saldoAlCierre: Double = 0.0,
+    /**
+     * Las compras a una cuota que el corte de este mes facturó completas.
+     *
+     * Son las que explican [noExplicadoPorElDetalle]: el banco las cobra
+     * íntegras en el corte, pero el modelo deriva su bloque del saldo, que es
+     * otra cantidad, y la diferencia quedaba como un monto ciego que no se podía
+     * abrir ni entender —"$620.220" sin decir de qué—.
+     */
+    val comprasDelCorte: List<Long> = emptyList(),
 ) {
     val capital: Double get() = certificado?.capital ?: cuotas.sumOf { it.capital }
     val interes: Double get() = certificado?.interes ?: cuotas.sumOf { it.interes }
@@ -189,6 +203,10 @@ object CalendarioMensual {
 
         val abonos = abonosPorProducto(movimientos, extractos, objetivo, zona)
         val certificados = certificadosPorProducto(extractos, objetivo, zona)
+        // El corte que cerró este mes, para saber qué compras facturó.
+        val cortesDelMes = extractos
+            .filter { mesDe(it.periodoFin, zona) == objetivo }
+            .associateBy { it.instrumentoId }
 
         val productos = portafolio.productos.map { producto ->
             when (producto.clase) {
@@ -197,6 +215,11 @@ object CalendarioMensual {
                     cuotas = cuotasPorProducto[producto.instrumentoId].orEmpty(),
                     certificado = certificados[producto.instrumentoId],
                     pagado = abonos[producto.instrumentoId] ?: 0.0,
+                    comprasDelCorte = comprasDelCorte(
+                        corte = cortesDelMes[producto.instrumentoId],
+                        movimientos = movimientos,
+                        instrumentoId = producto.instrumentoId,
+                    ),
                 )
 
                 ClaseProducto.CREDITO -> deCredito(
@@ -222,6 +245,7 @@ object CalendarioMensual {
         cuotas: List<CuotaDelMes>,
         certificado: CorteCertificado?,
         pagado: Double,
+        comprasDelCorte: List<Long> = emptyList(),
     ): ProductoDelMes {
         // La cuota de manejo se cobra mientras la tarjeta exista, pero solo
         // tiene sentido cobrarla en un mes donde hubo algo: en un mes vacío,
@@ -237,7 +261,32 @@ object CalendarioMensual {
             certificado = certificado,
             pagado = pagado,
             saldoAlCierre = cuotas.sumOf { it.capital * cuotasQueSiguen(it) },
+            comprasDelCorte = comprasDelCorte,
         )
+    }
+
+    /**
+     * Las compras a una cuota que ese corte facturó.
+     *
+     * Se acota al periodo del extracto porque es exactamente lo que el banco
+     * cobra completo en él: `Cuota transacciones` en el resumen del mínimo.
+     */
+    private fun comprasDelCorte(
+        corte: Statement?,
+        movimientos: List<Movimiento>,
+        instrumentoId: Long,
+    ): List<Long> {
+        if (corte == null) return emptyList()
+
+        return movimientos
+            .filter {
+                it.instrumentoId == instrumentoId &&
+                    it.tipo.signo > 0 &&
+                    (it.cuotaTotal ?: 1) <= 1 &&
+                    it.fechaHora > corte.periodoInicio &&
+                    it.fechaHora <= corte.periodoFin
+            }
+            .map { it.id }
     }
 
     private fun deCredito(
@@ -299,14 +348,22 @@ object CalendarioMensual {
         desplazamiento: Int,
         movimientos: Map<Long, Movimiento>,
     ): Pair<Long, CuotaDelMes>? {
-        val restantes = obligacion.cuotasRestantes - desplazamiento
+        // Una compra posterior al corte todavía no se factura: el reloj de la
+        // deuda arranca en su propio corte, no en el que se está mirando.
+        //
+        // No hace falta cortar aquí con `avance < 0`: quien decide que la deuda
+        // aún no existía es `cuotasTotales` unas líneas más abajo, y cortar antes
+        // rompía la reconstrucción hacia atrás de las compras normales.
+        val avance = desplazamiento - obligacion.mesesDeGracia
+
+        val restantes = obligacion.cuotasRestantes - avance
         if (restantes <= 0) return null
 
         // Sin plazo conocido no se puede afirmar que la deuda existiera antes de
         // hoy: el extracto solo garantiza el saldo de ahora.
         val totales = obligacion.cuotasTotales
         if (totales != null && restantes > totales) return null
-        if (totales == null && desplazamiento < 0) return null
+        if (totales == null && avance < 0) return null
 
         val saldo = obligacion.cuotaCapital * restantes
         val movimiento = movimientos[obligacion.id]
@@ -321,6 +378,7 @@ object CalendarioMensual {
             categoriaId = obligacion.categoriaId,
             movimientoId = movimiento?.id,
             comercio = movimiento?.contraparte,
+            componentes = obligacion.componentes,
         )
     }
 

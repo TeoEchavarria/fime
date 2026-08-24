@@ -6,6 +6,9 @@ import com.fime.data.db.entity.Movimiento
 import com.fime.data.db.entity.SmsNoReconocido
 import com.fime.data.repo.InstrumentoRepository
 import com.fime.data.repo.MovimientoRepository
+import com.fime.data.repo.StatementRepository
+import com.fime.domain.PeriodoDeCorte
+import com.fime.domain.PeriodoImputado
 
 /** Qué pasó con un SMS. Se usa para el log y, más adelante, para avisar en pantalla. */
 sealed interface ResultadoSms {
@@ -18,7 +21,22 @@ sealed interface ResultadoSms {
     /** Ya existía un movimiento equivalente (llegó dos veces, o ya vino del extracto). */
     data object Duplicado : ResultadoSms
 
-    data class Registrado(val movimientoId: Long, val instrumentoId: Long) : ResultadoSms
+    /**
+     * Se guardó el movimiento. Lleva encima los datos ya parseados y el alias del
+     * producto porque quien avisa al usuario (la notificación) los necesita y no
+     * tiene por qué volver a consultar la base de datos para armar una frase.
+     */
+    data class Registrado(
+        val movimientoId: Long,
+        val instrumentoId: Long,
+        val datos: MovimientoSms,
+        val alias: String,
+        /**
+         * A qué corte va y cuándo se paga. Null cuando no hay extracto del que
+         * derivar el ciclo: ahí no se puede afirmar nada de fechas.
+         */
+        val periodo: PeriodoImputado? = null,
+    ) : ResultadoSms
 }
 
 /**
@@ -31,6 +49,12 @@ class SmsProcessor(
     private val instrumentos: InstrumentoRepository,
     private val movimientos: MovimientoRepository,
     private val noReconocidos: SmsNoReconocidoDao,
+    /**
+     * Opcional: sin él el movimiento se registra igual, solo que el aviso no
+     * puede decir a qué corte va. Se deja con default para no obligar a las
+     * pruebas que no miran fechas a construirlo.
+     */
+    private val statements: StatementRepository? = null,
 ) {
 
     suspend fun procesar(
@@ -41,24 +65,37 @@ class SmsProcessor(
         // Los mensajes personales ni se miran: no deben acabar en la bandeja.
         if (!SmsParser.esDelBanco(remitente, cuerpo)) return ResultadoSms.Ignorado
 
+        // Del banco, pero sin plata de por medio: promociones, avisos de
+        // seguridad, puntos. No son un movimiento que se haya perdido, así que no
+        // van a la bandeja ni disparan aviso.
+        if (!SmsParser.pareceTransaccion(cuerpo)) return ResultadoSms.Ignorado
+
         val datos = SmsParser.parse(cuerpo)
             ?: run {
-                noReconocidos.insertar(
-                    SmsNoReconocido(
-                        remitente = remitente,
-                        cuerpo = cuerpo,
-                        recibidoEn = recibidoEn,
+                // Solo si no estaba ya: reprocesar la bandeja no puede apilar
+                // tres copias del mismo mensaje.
+                if (noReconocidos.contarCon(cuerpo) == 0) {
+                    noReconocidos.insertar(
+                        SmsNoReconocido(
+                            remitente = remitente,
+                            cuerpo = cuerpo,
+                            recibidoEn = recibidoEn,
+                        )
                     )
-                )
+                }
                 return ResultadoSms.NoReconocido
             }
 
+        // Este mensaje ya se entiende: si estaba en la bandeja, deja de estarlo.
+        noReconocidos.marcarResuelto(cuerpo)
+
         // Si la tarjeta o cuenta todavía no existe se crea sola: perder el
         // movimiento por no tenerla registrada sería peor que un alias provisional.
-        val instrumento = instrumentos.obtenerOCrearPorLast4(
-            last4 = datos.last4,
-            tipo = datos.tipoInstrumento,
-        )
+        // Sin número de producto —"en tu cuenta de Ahorros"— manda la principal.
+        val instrumento = datos.last4
+            ?.let { instrumentos.obtenerOCrearPorLast4(it, datos.tipoInstrumento) }
+            ?: instrumentos.cuentaPrincipal()
+            ?: return ResultadoSms.NoReconocido
 
         val id = movimientos.registrar(
             Movimiento(
@@ -73,7 +110,16 @@ class SmsProcessor(
         )
 
         return if (id != null) {
-            ResultadoSms.Registrado(movimientoId = id, instrumentoId = instrumento.id)
+            ResultadoSms.Registrado(
+                movimientoId = id,
+                instrumentoId = instrumento.id,
+                datos = datos,
+                alias = instrumento.alias,
+                periodo = PeriodoDeCorte.de(
+                    fechaHora = datos.fechaHora,
+                    ancla = statements?.ultimo(instrumento.id),
+                ),
+            )
         } else {
             ResultadoSms.Duplicado
         }

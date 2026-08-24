@@ -13,6 +13,13 @@
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.READ_SMS" />
 
+    <!--
+        Para confirmar en pantalla cada movimiento capturado de un SMS. Va aquí y
+        no en el manifiesto principal porque el sabor "play" no captura SMS: sin
+        receptor no hay nada que notificar, y pedir el permiso sería ruido.
+    -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application>
 
         <!-- Fase 2: receptor de SMS entrantes del banco -->
