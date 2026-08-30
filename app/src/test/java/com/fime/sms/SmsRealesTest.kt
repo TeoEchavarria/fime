@@ -39,6 +39,13 @@ class SmsRealesTest {
             "cuenta de Ahorros el 21/08/2026 a las 13:47. Si tienes dudas, llamanos al " +
             "018000931987. A tu lado siempre."
 
+    // Mismo formato, pero el concepto lleva preposición ("de Nomina") en vez de
+    // ser una sola palabra. Es el mensaje de la nómina, que antes se perdía.
+    private val pagoNomina =
+        "Bancolombia: Recibiste un pago de Nomina de GLOBAL MVM SAS por \$3,094,561.00 en tu " +
+            "cuenta de Ahorros el 28/08/2026 a las 09:44. Si tienes dudas, llamanos al " +
+            "018000931987. A tu lado siempre."
+
     private val publicidad =
         "Puntos Colombia: Compra tu boleta con Puntos para 360ColorsNight y podrias recibir " +
             "7000 Puntos completando el pago con Tarjetas Bancolombia TyC pcol.co/KQr4CZ07"
@@ -93,6 +100,21 @@ class SmsRealesTest {
         assertEquals(20_206.0, datos.valor, 0.01)
         assertNull(datos.last4)
         assertEquals("SEG DE VIDA SUR", datos.contraparte)
+    }
+
+    /**
+     * La nómina viene con el concepto "de Nomina" (con preposición), no como una
+     * sola palabra. El pagador —lo que el usuario reconoce— es la empresa, y va
+     * después del último "de" antes de "por".
+     */
+    @Test
+    fun `el pago de nomina entra aunque el concepto lleve preposicion`() {
+        val datos = SmsParser.parse(pagoNomina)!!
+
+        assertEquals(TipoMovimiento.TRANSFERENCIA_ENTRADA, datos.tipo)
+        assertEquals(3_094_561.0, datos.valor, 0.01)
+        assertNull(datos.last4)
+        assertEquals("GLOBAL MVM SAS", datos.contraparte)
     }
 
     // --- La red de seguridad ---

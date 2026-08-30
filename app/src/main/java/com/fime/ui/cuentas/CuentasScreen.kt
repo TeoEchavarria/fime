@@ -1,5 +1,6 @@
 package com.fime.ui.cuentas
 
+import com.fime.BuildConfig
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -40,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.fime.data.db.entity.Instrumento
 import com.fime.data.db.entity.Movimiento
 import com.fime.data.db.entity.tieneNumero
 import com.fime.data.db.entity.TipoMovimiento
@@ -50,6 +53,7 @@ import com.fime.ui.categorias.ObjetoACategorizar
 import com.fime.ui.colorDe
 import com.fime.ui.colorDeInstrumento
 import com.fime.ui.comoPesos
+import com.fime.ui.pagos.RegistrarPagoSheet
 import com.fime.ui.theme.BordeNeutro
 import java.time.Instant
 import java.time.ZoneId
@@ -71,6 +75,8 @@ fun CuentasScreen(
     onAbrirFlujo: (titulo: String, ids: List<Long>) -> Unit = { _, _ -> },
     onAbrirDeuda: (obligacionId: Long) -> Unit = {},
     onGestionarCategorias: () -> Unit = {},
+    onRegistrarPago: (destino: Instrumento, valor: Double, origen: Instrumento?) -> Unit =
+        { _, _, _ -> },
 ) {
     // Los movimientos arrancan ocultos: el dato que importa al abrir la app es
     // cuánto se debe, no el detalle de cada compra.
@@ -80,6 +86,10 @@ fun CuentasScreen(
     // abiertos la pantalla vuelve a ser una lista de cifras sin jerarquía.
     var abierto by remember { mutableStateOf<Long?>(null) }
 
+    // La tarjeta o crédito cuyo pago del mes se está registrando. Se sube aquí
+    // —fuera del LazyColumn— para que el sheet no muera al reciclar la fila.
+    var pagando by remember { mutableStateOf<InstrumentoConSaldo?>(null) }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -87,7 +97,10 @@ fun CuentasScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(vertical = 12.dp),
     ) {
-        if (!tienePermiso) {
+        // El banner solo tiene sentido cuando el build realmente captura SMS: en
+        // los sabores sin captura (play, demo) el botón "Dar permiso" no haría
+        // nada, así que se oculta y no ensucia la vitrina.
+        if (!tienePermiso && BuildConfig.SMS_HABILITADO) {
             item { TarjetaPermiso(onPedirPermiso) }
         }
 
@@ -117,9 +130,26 @@ fun CuentasScreen(
                 mostrarMovimientos = mostrarMovimientos,
                 onAlternarMovimientos = { mostrarMovimientos = !mostrarMovimientos },
                 onAbrirDetalle = onAbrirDetalle,
+                onPagar = { pagando = it },
                 onGestionarCategorias = onGestionarCategorias,
             )
         }
+    }
+
+    // El pago del mes: cuánto (mínimo/cuota u otro monto) y de qué cuenta sale.
+    // Es el mismo sheet del detalle, para que registrar el pago no obligue a
+    // entrar al producto.
+    pagando?.let { item ->
+        RegistrarPagoSheet(
+            destino = item.instrumento,
+            cuotaDelPeriodo = item.cuotaDelPeriodo,
+            cuentas = estado.cuentas.map { it.instrumento },
+            onCerrar = { pagando = null },
+            onRegistrar = { valor, origen ->
+                onRegistrarPago(item.instrumento, valor, origen)
+                pagando = null
+            },
+        )
     }
 }
 
@@ -215,6 +245,7 @@ private fun LazyListScope.vistaGlobal(
     mostrarMovimientos: Boolean,
     onAlternarMovimientos: () -> Unit,
     onAbrirDetalle: (InstrumentoConSaldo) -> Unit,
+    onPagar: (InstrumentoConSaldo) -> Unit,
     onGestionarCategorias: () -> Unit,
 ) {
     item { ResumenGeneral(estado.resumen) }
@@ -232,12 +263,16 @@ private fun LazyListScope.vistaGlobal(
 
     if (estado.tarjetas.isNotEmpty()) {
         item { Encabezado("Tarjetas de crédito") }
-        items(estado.tarjetas, key = { "t${it.instrumento.id}" }) { DeudaCard(it, onAbrirDetalle) }
+        items(estado.tarjetas, key = { "t${it.instrumento.id}" }) {
+            DeudaCard(it, onAbrirDetalle, onPagar)
+        }
     }
 
     if (estado.creditos.isNotEmpty()) {
         item { Encabezado("Créditos") }
-        items(estado.creditos, key = { "cr${it.instrumento.id}" }) { DeudaCard(it, onAbrirDetalle) }
+        items(estado.creditos, key = { "cr${it.instrumento.id}" }) {
+            DeudaCard(it, onAbrirDetalle, onPagar)
+        }
     }
 
     if (estado.cuentas.isNotEmpty()) {
@@ -456,7 +491,11 @@ private fun BotonMovimientos(cantidad: Int, expandido: Boolean, onClick: () -> U
 }
 
 @Composable
-private fun DeudaCard(item: InstrumentoConSaldo, onAbrir: (InstrumentoConSaldo) -> Unit) {
+private fun DeudaCard(
+    item: InstrumentoConSaldo,
+    onAbrir: (InstrumentoConSaldo) -> Unit,
+    onPagar: (InstrumentoConSaldo) -> Unit,
+) {
     val color = colorDe(item.instrumento)
 
     TarjetaBorde(
@@ -546,6 +585,18 @@ private fun DeudaCard(item: InstrumentoConSaldo, onAbrir: (InstrumentoConSaldo) 
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error,
                 )
+            }
+
+            // Registrar el pago del mes sin entrar al detalle: el sheet decide
+            // cuánto (mínimo/cuota u otro monto) y de qué cuenta sale, que casi
+            // siempre es la de ahorros.
+            FilledTonalButton(
+                onClick = { onPagar(item) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+            ) {
+                Text("Ya pagué este mes")
             }
         }
     }

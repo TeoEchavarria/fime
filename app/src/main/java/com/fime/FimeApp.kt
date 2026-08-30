@@ -1,6 +1,7 @@
 package com.fime
 
 import android.app.Application
+import com.fime.demo.SembradorDemo
 import com.fime.di.AppContainer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +20,14 @@ class FimeApp : Application() {
         // La cuenta de Ahorros debe existir desde el primer arranque. Va fuera del
         // hilo principal porque abre la base de datos.
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            container.instrumentos.sembrarCuentaPorDefecto()
+            if (BuildConfig.DEMO) {
+                // Sabor de vitrina: se rellena con datos inventados (que ya
+                // incluyen la cuenta de Ahorros) para mostrar la app sin exponer
+                // el estado bancario real. Ver SembradorDemo.
+                SembradorDemo.sembrar(container)
+            } else {
+                container.instrumentos.sembrarCuentaPorDefecto()
+            }
         }
     }
 }

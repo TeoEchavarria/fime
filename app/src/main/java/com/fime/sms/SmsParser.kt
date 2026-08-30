@@ -226,14 +226,21 @@ object SmsParser {
 
         // "Recibiste un pago PROVEEDOR de SEG DE VIDA SUR por $20,206.00 en tu
         //  cuenta de Ahorros el 21/08/2026 a las 13:47"
+        // "Recibiste un pago de Nomina de GLOBAL MVM SAS por $3,094,561.00 en tu
+        //  cuenta de Ahorros el 28/08/2026 a las 09:44"
         //
         // Nombra la cuenta por su tipo y no por su número, así que no hay `last4`
         // que buscar: se imputa a la cuenta principal. Es el formato de nómina,
         // devoluciones y pagos de aseguradoras.
+        //
+        // El concepto va entre "pago" y el "de" del pagador, y el banco lo escribe
+        // de las dos formas: una palabra suelta ("PROVEEDOR") o con preposición
+        // ("de Nomina"). Por eso es `.+?` perezoso y no `\S+`: corta en el último
+        // "de" antes de "por", que es el que separa concepto de pagador.
         Patron(
             nombre = "pago_recibido_sin_numero",
             regex = Regex(
-                """recibiste\s+un\s+pago\s+\S+\s+de\s+(.+?)\s+por\s+$MONTO\s+en\s+tu\s+cuenta\s+de\s+\w+\s+$FECHA_HORA""",
+                """recibiste\s+un\s+pago\s+.+?\s+de\s+(.+?)\s+por\s+$MONTO\s+en\s+tu\s+cuenta\s+de\s+\w+\s+$FECHA_HORA""",
                 RegexOption.IGNORE_CASE,
             ),
         ) { (pagador, monto, fecha, hora) ->

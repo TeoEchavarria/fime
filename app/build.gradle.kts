@@ -125,10 +125,34 @@ android {
         create("play") {
             dimension = "distribucion"
             buildConfigField("boolean", "SMS_HABILITADO", "false")
+            buildConfigField("boolean", "DEMO", "false")
         }
         create("full") {
             dimension = "distribucion"
             buildConfigField("boolean", "SMS_HABILITADO", "true")
+            buildConfigField("boolean", "DEMO", "false")
+        }
+        /*
+         * Sabor "demo": una instalación de vitrina para enseñar la app en redes
+         * sin exponer el estado bancario real.
+         *
+         *   · applicationIdSuffix ".demo" → queda como un paquete aparte
+         *     (fime.echavarrias.demo) que convive con la app real y tiene su
+         *     PROPIA base de datos, así que jamás lee ni escribe los datos de
+         *     verdad.
+         *   · DEMO = true → en el primer arranque, SembradorDemo rellena la base
+         *     con productos, movimientos y extractos inventados. Ninguna cifra
+         *     corresponde a una cuenta real.
+         *   · Sin SMS: la vitrina no captura nada; los datos son sembrados.
+         *
+         * El nombre visible ("Fime Demo") vive en src/demo/res/values/strings.xml.
+         */
+        create("demo") {
+            dimension = "distribucion"
+            applicationIdSuffix = ".demo"
+            versionNameSuffix = "-demo"
+            buildConfigField("boolean", "SMS_HABILITADO", "false")
+            buildConfigField("boolean", "DEMO", "true")
         }
     }
 

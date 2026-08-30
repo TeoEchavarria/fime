@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Nombre visible del sabor "demo". Sobrescribe el de src/main para que la
+    vitrina se distinga de la app real en el cajón de aplicaciones.
+-->
+<resources>
+    <string name="app_name">Fime Demo</string>
+</resources>

@@ -30,6 +30,9 @@ class InstrumentoRepository(
 
     suspend fun predeterminada(): Instrumento? = dao.predeterminada()
 
+    /** true si ya existe algún producto. Lo usa la siembra para no duplicar. */
+    suspend fun hayAlguno(): Boolean = dao.contar() > 0
+
     /**
      * Crea la cuenta de Ahorros cuando no hay ningún producto.
      *

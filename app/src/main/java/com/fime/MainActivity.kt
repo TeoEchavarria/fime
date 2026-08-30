@@ -270,6 +270,9 @@ class MainActivity : ComponentActivity() {
                                         onGestionarCategorias = {
                                             gestionandoCategorias = true
                                         },
+                                        onRegistrarPago = { destino, valor, origen ->
+                                            cuentasVm.registrarPago(destino, valor, origen)
+                                        },
                                     )
                                 },
                                 contenidoAmortizacion = {
