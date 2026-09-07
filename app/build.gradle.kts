@@ -1,3 +1,6 @@
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
 import java.util.Properties
 
 plugins {
@@ -188,6 +191,10 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    // El formato de los mensajes con el reloj se compila en los dos módulos desde
+    // la misma carpeta: ver protocolo/src/main/kotlin/com/fime/protocolo.
+    sourceSets["main"].java.srcDir("../protocolo/src/main/kotlin")
 }
 
 // Exporta el esquema de Room a app/schemas para poder versionar migraciones.
@@ -214,6 +221,11 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
 
+    // Para hablar con el reloj. Viaja por la capa de datos de Wear OS (Bluetooth),
+    // así que el manifiesto sigue sin pedir INTERNET.
+    implementation(libs.play.services.wearable)
+    implementation(libs.kotlinx.coroutines.play.services)
+
 
     testImplementation(libs.junit)
     // org.json viene en Android pero en los tests unitarios está vacío; esta
@@ -232,3 +244,95 @@ dependencies {
 
     debugImplementation(libs.androidx.ui.tooling)
 }
+
+/**
+ * Respalda la base de datos del teléfono antes de correr pruebas instrumentadas.
+ *
+ * `connectedAndroidTest` **desinstala la app al terminar**, y con ella se va la
+ * base de datos entera: extractos importados, categorías, correcciones a mano.
+ * No es recuperable y no hay copia en la nube —la app declara
+ * `allowBackup="false"` a propósito, porque los datos son bancarios.
+ *
+ * Esto no evita el borrado, que lo hace el plugin de Android; deja la copia
+ * hecha justo antes para poder devolverla:
+ *
+ *     adb shell run-as fime.echavarrias sh -c 'cat > databases/fime.db' < copia.db
+ *
+ * Para probar sin perder nada, instala el APK de pruebas y lánzalo a mano, que
+ * no desinstala:
+ *
+ *     ./gradlew :app:installFullDebug :app:installFullDebugAndroidTest
+ *     adb shell am instrument -w fime.echavarrias.test/androidx.test.runner.AndroidJUnitRunner
+ */
+val respaldarBaseDelDispositivo by tasks.registering {
+    group = "verification"
+    description = "Copia la base de datos del teléfono a ~/fime-respaldo antes de arriesgarla."
+    // Nunca se considera al día: una copia vieja no sirve de red de seguridad.
+    outputs.upToDateWhen { false }
+
+    val adb = android.sdkDirectory.resolve("platform-tools/adb")
+    val ejecutor = providers
+
+    doLast {
+        val destino = File(System.getProperty("user.home"), "fime-respaldo")
+        destino.mkdirs()
+
+        val marca = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmm"))
+        val copia = File(destino, "fime-$marca.db")
+
+        // Se lee con `exec-out` y no con `adb pull`: el directorio de la app no
+        // es accesible desde fuera y `run-as` es la única vía sin root. Tiene que
+        // ser `exec-out` y no `shell`, que en algunos equipos traduce los saltos
+        // de línea y corrompe el binario.
+        //
+        // El `.db-shm` NO se copia a propósito. Es un índice del WAL que solo
+        // vale para el proceso que lo creó, y llevárselo hace que SQLite dé el
+        // WAL por inválido y lo descarte: la copia queda con los datos viejos.
+        val leido = runCatching {
+            ejecutor.exec {
+                commandLine(adb, "exec-out", "run-as fime.echavarrias cat databases/fime.db")
+            }.standardOutput.asBytes.get()
+        }
+
+        leido.onSuccess { bytes ->
+            if (bytes.size < 4096) {
+                logger.warn("El respaldo salió de ${bytes.size} bytes: ¿hay un dispositivo con la app instalada?")
+                return@onSuccess
+            }
+            copia.writeBytes(bytes)
+            // El WAL guarda lo más reciente; sin él la copia puede quedarse corta.
+            runCatching {
+                ejecutor.exec {
+                    commandLine(adb, "exec-out", "run-as fime.echavarrias cat databases/fime.db-wal")
+                }.standardOutput.asBytes.get()
+            }.onSuccess { wal ->
+                if (wal.isNotEmpty()) File(destino, "fime-$marca.db-wal").writeBytes(wal)
+            }
+            logger.lifecycle("Respaldo de la base: $copia (${bytes.size} bytes)")
+        }.onFailure {
+            logger.warn("No se pudo respaldar la base del dispositivo: ${it.message}")
+        }
+    }
+}
+
+/**
+ * Respalda la base de datos del teléfono antes de correr pruebas instrumentadas.
+ *
+ * `connectedAndroidTest` **desinstala la app al terminar**, y con ella se va la
+ * base de datos entera: extractos importados, categorías, correcciones a mano.
+ * No es recuperable y no hay copia en la nube —la app declara
+ * `allowBackup="false"` a propósito, porque los datos son bancarios.
+ *
+ * Esto no evita el borrado, que lo hace el plugin de Android; deja la copia
+ * hecha justo antes para poder devolverla:
+ *
+ *     adb shell 'run-as fime.echavarrias sh -c "cat > databases/fime.db"' < copia.db
+ *
+ * Para probar SIN perder nada, instala el APK de pruebas y lánzalo a mano, que
+ * no desinstala:
+ *
+ *     ./gradlew :app:installFullDebug :app:installFullDebugAndroidTest
+ *     adb shell am instrument -w fime.echavarrias.test/androidx.test.runner.AndroidJUnitRunner
+ */
+tasks.matching { it.name.startsWith("connected") && it.name.contains("AndroidTest") }
+    .configureEach { dependsOn(respaldarBaseDelDispositivo) }

@@ -5,6 +5,9 @@
 .DS_Store
 /build
 /app/build
+/reloj/build
+/protocolo/build
+**/build/
 /captures
 .externalNativeBuild
 .cxx
@@ -34,6 +37,9 @@ example.json
 
 # Extractos en PDF con datos personales
 app/src/test/resources/*.pdf
+
+# Volcados de la base real usados para reproducir cálculos
+app/src/test/resources/*.tsv
 
 # Fixtures con datos reales
 app/src/androidTest/assets/*
