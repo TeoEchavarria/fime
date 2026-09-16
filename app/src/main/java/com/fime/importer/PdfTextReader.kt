@@ -19,6 +19,13 @@ import java.util.zip.Inflater
  * Por eso hay que llevar la matriz de texto, no basta con buscar `Tm`.
  *
  * Las celdas se agrupan por su coordenada Y (misma fila) y se ordenan por X.
+ *
+ * **Los bytes de la cadena no son el texto.** Con fuentes subconjuntadas —las
+ * que usa Nu— cada glifo se identifica por un código propio del archivo, de dos
+ * bytes, que no tiene nada que ver con su letra: `Movistar` se escribe
+ * `00 30 00 52 00 59 …`. La traducción vive en el `/ToUnicode` de cada fuente,
+ * así que hay que saber **qué fuente está activa** (operador `Tf`) para poder
+ * leer nada. Ver [Fuente].
  */
 internal object PdfTextReader {
 
@@ -27,28 +34,66 @@ internal object PdfTextReader {
 
     private val TOKEN = Regex(
         """(BT)""" +                                            // 1: inicio de bloque
-            """|([-\d.]+)\s+([-\d.]+)\s+T[dD]""" +              // 2,3: desplazamiento
-            """|1\s+0\s+0\s+1\s+([-\d.]+)\s+([-\d.]+)\s+Tm""" + // 4,5: posición absoluta
-            """|\[(.*?)]\s*TJ""" +                              // 6: texto con kerning
-            """|\(((?:\\.|[^()\\])*)\)\s*Tj""",                 // 7: texto simple
+            """|/([^\s/<>\[\]()]+)\s+[-\d.]+\s+Tf""" +          // 2: fuente activa
+            """|([-\d.]+)\s+([-\d.]+)\s+T[dD]""" +              // 3,4: desplazamiento
+            """|1\s+0\s+0\s+1\s+([-\d.]+)\s+([-\d.]+)\s+Tm""" + // 5,6: posición absoluta
+            """|\[((?:\((?:\\.|[^()\\])*\)|[^\[\]])*)]\s*TJ""" +// 7: texto con kerning
+            """|\(((?:\\.|[^()\\])*)\)\s*Tj""" +                // 8: texto simple, literal
+            """|<([0-9A-Fa-f\s]*)>\s*Tj""",                     // 9: texto simple, hexadecimal
         RegexOption.DOT_MATCHES_ALL,
     )
 
-    private val CADENA = Regex("""\(((?:\\.|[^()\\])*)\)""", RegexOption.DOT_MATCHES_ALL)
-    private val OCTAL = Regex("""\\([0-7]{1,3})""")
+    /**
+     * Una cadena dentro de un TJ, en cualquiera de sus dos notaciones: literal
+     * entre paréntesis (`(texto)`) o hexadecimal entre ángulos (`<0001>`).
+     *
+     * Ambas conviven: los PDF de Nu escriben `(...)` con escapes octales, y el
+     * export de cuentas de Bancolombia escribe `<hex>` con la fuente CID. El
+     * lector tiene que juntar los dos, porque un mismo documento podría mezclar.
+     */
+    private val CADENA = Regex(
+        """\(((?:\\.|[^()\\])*)\)|<([0-9A-Fa-f\s]*)>""",
+        RegexOption.DOT_MATCHES_ALL,
+    )
+
+    /** `12 0 obj`: el número hace falta para descifrar en RC4. */
+    private val OBJETO = Regex("""(\d+)\s+(\d+)\s+obj\b""")
+
+    private val INICIO_STREAM = Regex("""stream\r?\n""")
 
     /**
-     * `/Length` seguido de `stream`. La longitud puede ser un número literal
-     * (`/Length 512`) o una referencia indirecta (`/Length 20 0 R`), y hay que
-     * distinguirlas: tomar el primer número de la referencia daría 20 bytes.
+     * `/Length` con su valor. Puede ser un número literal (`/Length 512`) o una
+     * referencia indirecta (`/Length 20 0 R`), y hay que distinguirlas: tomar el
+     * primer número de la referencia daría 20 bytes.
      */
-    private val CABECERA_STREAM =
-        Regex("""/Length\s+(\d+)(\s+\d+\s+R)?[^>]*>>\s*stream\r?\n""")
+    private val LARGO = Regex("""/Length\s+(\d+)(\s+\d+\s+R)?""")
 
-    /** Un objeto que solo contiene un número: el largo referenciado. */
-    private fun largoIndirecto(texto: String, objeto: Int): Int? =
-        Regex("""(?:^|[^0-9])$objeto\s+0\s+obj\s*(\d+)\s*endobj""")
-            .find(texto)?.groupValues?.get(1)?.toIntOrNull()
+    /** El diccionario de fuentes de una página o de un XObject de formulario. */
+    private val DICT_FUENTES = Regex("""/Font\s*<<(.*?)>>""", RegexOption.DOT_MATCHES_ALL)
+
+    private val REFERENCIA = Regex("""/([^\s/<>\[\]()]+)\s+(\d+)\s+\d+\s+R""")
+
+    /** Un objeto del documento, ya localizado dentro del archivo. */
+    private data class Objeto(
+        val numero: Int,
+        val generacion: Int,
+        /** El diccionario, en texto. Va sin cifrar. */
+        val cabecera: String,
+        /** Desplazamiento del primer byte del stream, o -1 si el objeto no tiene. */
+        val inicioStream: Int,
+    )
+
+    /**
+     * Cómo se traducen a texto los bytes que dibuja una fuente.
+     *
+     * @param dosBytes true en las fuentes compuestas (`/Type0`, `/Identity-H`),
+     *   donde cada glifo ocupa dos bytes. Leerlas byte a byte devuelve basura
+     *   intercalada con nulos.
+     * @param aUnicode el `/ToUnicode` de la fuente. Vacío en las fuentes
+     *   estándar (`/Helvetica` con `/WinAnsiEncoding`), donde el byte ya **es**
+     *   el carácter y se deja pasar tal cual.
+     */
+    private data class Fuente(val dosBytes: Boolean, val aUnicode: Map<Int, String>)
 
     fun esPdf(bytes: ByteArray): Boolean =
         bytes.size > 4 && bytes[0] == '%'.code.toByte() && bytes[1] == 'P'.code.toByte() &&
@@ -69,13 +114,29 @@ internal object PdfTextReader {
             null
         }
 
+        val texto = bytes.toString(Charsets.ISO_8859_1)
+        val objetos = localizarObjetos(texto)
+
+        // Los datos binarios de un stream pueden contener por casualidad algo con
+        // la forma `12 0 obj`, y eso inventa objetos con el número de otro real.
+        // El primero que aparece es el verdadero —los falsos viven dentro de él—,
+        // así que gana el primero y no el último.
+        val contenidos = mutableMapOf<Int, String>()
+        for (objeto in objetos) {
+            if (objeto.numero in contenidos) continue
+            inflado(bytes, texto, objeto, clave)?.let { contenidos[objeto.numero] = it }
+        }
+
+        val fuentes = leerFuentes(texto, objetos, contenidos)
+
         val filas = mutableListOf<List<String>>()
 
         // Las páginas se procesan por separado: las coordenadas Y se repiten en
         // cada una y mezclarlas juntaría filas de páginas distintas.
-        for (contenido in extraerStreams(bytes, clave)) {
+        for (objeto in objetos) {
+            val contenido = contenidos[objeto.numero] ?: continue
             if (!contenido.contains("Tm")) continue
-            filas += filasDePagina(contenido)
+            filas += filasDePagina(contenido, fuentes)
         }
 
         if (filas.isEmpty()) {
@@ -85,46 +146,83 @@ internal object PdfTextReader {
     }
 
     /**
-     * Extrae y descomprime los streams del documento.
+     * Recorre el archivo apuntando dónde empieza cada objeto y su stream.
      *
-     * Los límites se toman del `/Length` de cada stream y **no** buscando la
-     * marca `endstream`: los datos binarios —sobre todo cifrados— contienen esa
-     * secuencia de bytes por casualidad y el recorte queda corto. Con el PDF
-     * cifrado eso hacía que no se descomprimiera ninguno de los 9 streams.
+     * Se numeran los objetos —y no solo se buscan los `stream`— por dos razones:
+     * en RC4 la clave de descifrado depende del número de objeto, y el límite del
+     * diccionario no se puede encontrar con una expresión regular cuando trae
+     * diccionarios anidados (`/Resources << /Font << … >> >>`). Recortar hasta el
+     * primer `>>` dejaba fuera los 9 streams de texto del extracto de Nu.
      */
-    private fun extraerStreams(bytes: ByteArray, clave: ByteArray?): List<String> {
-        val resultado = mutableListOf<String>()
-        val texto = bytes.toString(Charsets.ISO_8859_1)
+    private fun localizarObjetos(texto: String): List<Objeto> {
+        val inicios = OBJETO.findAll(texto).toList()
 
-        for (m in CABECERA_STREAM.findAll(texto)) {
-            val numero = m.groupValues[1].toIntOrNull() ?: continue
-            // Con referencia indirecta, el número capturado es el del objeto.
-            val largo = if (m.groupValues[2].isNotEmpty()) {
-                largoIndirecto(texto, numero) ?: continue
-            } else {
-                numero
-            }
+        return inicios.mapIndexedNotNull { i, m ->
+            val numero = m.groupValues[1].toIntOrNull() ?: return@mapIndexedNotNull null
+            val generacion = m.groupValues[2].toIntOrNull() ?: return@mapIndexedNotNull null
+
             val desde = m.range.last + 1
-            val hasta = (desde + largo).coerceAtMost(bytes.size)
-            if (hasta <= desde) continue
+            val hasta = inicios.getOrNull(i + 1)?.range?.first ?: texto.length
+            if (hasta <= desde) return@mapIndexedNotNull null
 
-            val crudo = bytes.copyOfRange(desde, hasta)
-            val util = if (clave != null) {
-                PdfDecryptor.descifrarStream(crudo, clave) ?: continue
-            } else {
-                crudo
-            }
-            inflar(util, 0, util.size)?.let { resultado += it }
+            val cuerpo = texto.substring(desde, hasta)
+            val stream = INICIO_STREAM.find(cuerpo)
+
+            Objeto(
+                numero = numero,
+                generacion = generacion,
+                cabecera = if (stream != null) cuerpo.substring(0, stream.range.first) else cuerpo,
+                inicioStream = if (stream != null) desde + stream.range.last + 1 else -1,
+            )
         }
-        return resultado
     }
 
-    private fun inflar(bytes: ByteArray, desde: Int, largo: Int): String? {
-        if (largo <= 0) return null
+    /**
+     * Descifra y descomprime el stream de un objeto, si lo tiene y es texto.
+     *
+     * Los límites se toman del `/Length` y **no** buscando la marca `endstream`:
+     * los datos binarios —sobre todo cifrados— contienen esa secuencia de bytes
+     * por casualidad y el recorte queda corto. Con el PDF cifrado eso hacía que
+     * no se descomprimiera ninguno de los 9 streams.
+     */
+    private fun inflado(
+        bytes: ByteArray,
+        texto: String,
+        objeto: Objeto,
+        clave: ClavePdf?,
+    ): String? {
+        if (objeto.inicioStream < 0) return null
+
+        val m = LARGO.find(objeto.cabecera) ?: return null
+        val numero = m.groupValues[1].toIntOrNull() ?: return null
+        // Con referencia indirecta, el número capturado es el del objeto que
+        // guarda el largo, no el largo.
+        val largo = if (m.groupValues[2].isNotEmpty()) largoIndirecto(texto, numero) else numero
+        if (largo == null || largo <= 0) return null
+
+        val hasta = (objeto.inicioStream + largo).coerceAtMost(bytes.size)
+        if (hasta <= objeto.inicioStream) return null
+
+        val crudo = bytes.copyOfRange(objeto.inicioStream, hasta)
+        val util = if (clave != null) {
+            clave.descifrarStream(crudo, objeto.numero, objeto.generacion) ?: return null
+        } else {
+            crudo
+        }
+        return inflar(util)
+    }
+
+    /** Un objeto que solo contiene un número: el largo referenciado. */
+    private fun largoIndirecto(texto: String, objeto: Int): Int? =
+        Regex("""(?:^|[^0-9])$objeto\s+\d+\s+obj\s*(\d+)\s*endobj""")
+            .find(texto)?.groupValues?.get(1)?.toIntOrNull()
+
+    private fun inflar(bytes: ByteArray): String? {
+        if (bytes.isEmpty()) return null
         val inflater = Inflater()
         return try {
-            inflater.setInput(bytes, desde, largo)
-            val salida = ByteArrayOutputStream(largo * 4)
+            inflater.setInput(bytes, 0, bytes.size)
+            val salida = ByteArrayOutputStream(bytes.size * 4)
             val buffer = ByteArray(16 * 1024)
             while (!inflater.finished()) {
                 val n = inflater.inflate(buffer)
@@ -140,17 +238,150 @@ internal object PdfTextReader {
         }
     }
 
+    // --- Fuentes -------------------------------------------------------------
+
+    /**
+     * Mapa `nombre de recurso -> fuente` para todo el documento.
+     *
+     * El nombre (`/F1`) es local a los recursos de cada página, así que en teoría
+     * podría apuntar a fuentes distintas en páginas distintas. En los extractos
+     * reales no pasa: el productor emite una sola tabla y la reusa en todas las
+     * páginas. Se resuelve una vez, y en el improbable caso de un choque gana la
+     * primera definición, que es lo que hacía el lector antes de existir esto.
+     */
+    private fun leerFuentes(
+        texto: String,
+        objetos: List<Objeto>,
+        contenidos: Map<Int, String>,
+    ): Map<String, Fuente> {
+        // Igual que con los contenidos: gana el primero, que es el real.
+        val porNumero = objetos.reversed().associateBy { it.numero }
+        val fuentes = mutableMapOf<String, Fuente>()
+
+        for (dict in DICT_FUENTES.findAll(texto)) {
+            for (ref in REFERENCIA.findAll(dict.groupValues[1])) {
+                val nombre = ref.groupValues[1]
+                if (nombre in fuentes) continue
+                val cabecera = porNumero[ref.groupValues[2].toIntOrNull()]?.cabecera ?: continue
+
+                val aUnicode = Regex("""/ToUnicode\s+(\d+)\s+\d+\s+R""").find(cabecera)
+                    ?.groupValues?.get(1)?.toIntOrNull()
+                    ?.let { contenidos[it] }
+                    ?.let { leerCMap(it) }
+                    ?: emptyMap()
+
+                fuentes[nombre] = Fuente(
+                    dosBytes = cabecera.contains("/Type0") || cabecera.contains("/Identity-H"),
+                    aUnicode = aUnicode,
+                )
+            }
+        }
+        return fuentes
+    }
+
+    /**
+     * Lee un `/ToUnicode`, que es un CMap en texto plano con dos formas:
+     *
+     *     beginbfchar  <0003> <0020>                  endbfchar
+     *     beginbfrange <0024> <0039> <0041>           endbfrange
+     *     beginbfrange <0024> <0026> [<0041> <0042>]  endbfrange
+     *
+     * El destino va en UTF-16BE y puede ocupar varias unidades: una ligadura como
+     * "fi" es un solo glifo y dos caracteres.
+     */
+    private fun leerCMap(cmap: String): Map<Int, String> {
+        val mapa = mutableMapOf<Int, String>()
+
+        for (bloque in Regex("""beginbfchar(.*?)endbfchar""", RegexOption.DOT_MATCHES_ALL)
+            .findAll(cmap)) {
+            for (par in Regex("""<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>""")
+                .findAll(bloque.groupValues[1])) {
+                val codigo = par.groupValues[1].toIntOrNull(16) ?: continue
+                mapa[codigo] = deUtf16(par.groupValues[2])
+            }
+        }
+
+        for (bloque in Regex("""beginbfrange(.*?)endbfrange""", RegexOption.DOT_MATCHES_ALL)
+            .findAll(cmap)) {
+            val cuerpo = bloque.groupValues[1]
+
+            for (rango in Regex("""<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>""")
+                .findAll(cuerpo)) {
+                val desde = rango.groupValues[1].toIntOrNull(16) ?: continue
+                val hasta = rango.groupValues[2].toIntOrNull(16) ?: continue
+                val destino = rango.groupValues[3].toIntOrNull(16) ?: continue
+                if (hasta < desde || hasta - desde > 0xFFFF) continue
+                for (c in desde..hasta) mapa[c] = (destino + c - desde).toChar().toString()
+            }
+
+            for (lista in Regex("""<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*\[(.*?)]""",
+                RegexOption.DOT_MATCHES_ALL).findAll(cuerpo)) {
+                val desde = lista.groupValues[1].toIntOrNull(16) ?: continue
+                Regex("""<([0-9A-Fa-f]+)>""").findAll(lista.groupValues[3])
+                    .forEachIndexed { i, m -> mapa[desde + i] = deUtf16(m.groupValues[1]) }
+            }
+        }
+
+        return mapa
+    }
+
+    /** `00410042` -> "AB". El destino del CMap va siempre en UTF-16BE. */
+    private fun deUtf16(hex: String): String {
+        val faltan = (4 - hex.length % 4) % 4
+        val limpio = "0".repeat(faltan) + hex
+        return buildString {
+            for (i in limpio.indices step 4) {
+                val unidad = limpio.substring(i, i + 4).toIntOrNull(16) ?: continue
+                append(unidad.toChar())
+            }
+        }
+    }
+
+    /**
+     * Traduce los bytes de una cadena con la fuente que estaba activa.
+     *
+     * Sin fuente conocida se dejan pasar tal cual: es lo que hacía el lector
+     * antes, y es lo correcto para las fuentes estándar, donde el byte ya es el
+     * carácter.
+     */
+    private fun decodificar(bytes: String, fuente: Fuente?): String {
+        if (fuente == null) return bytes
+
+        if (!fuente.dosBytes) {
+            if (fuente.aUnicode.isEmpty()) return bytes
+            return buildString {
+                bytes.forEach { append(fuente.aUnicode[it.code and 0xFF] ?: it.toString()) }
+            }
+        }
+
+        // En una fuente compuesta un byte suelto al final no forma glifo: sobra.
+        return buildString {
+            var i = 0
+            while (i + 1 < bytes.length) {
+                val codigo = ((bytes[i].code and 0xFF) shl 8) or (bytes[i + 1].code and 0xFF)
+                append(fuente.aUnicode[codigo].orEmpty())
+                i += 2
+            }
+        }
+    }
+
+    // --- Texto ---------------------------------------------------------------
+
     /**
      * Recorre los operadores de la página llevando la matriz de texto.
      *
      * `Tm` fija la línea de forma absoluta; `Td` la desplaza acumulando. En ambos
      * casos la posición actual se reinicia al comienzo de la línea nueva.
      */
-    private fun filasDePagina(contenido: String): List<List<String>> {
+    private fun filasDePagina(
+        contenido: String,
+        fuentes: Map<String, Fuente>,
+    ): List<List<String>> {
         var lineaX = 0.0
         var lineaY = 0.0
         var x = 0.0
         var y = 0.0
+        var fuente: Fuente? = null
 
         val celdas = mutableListOf<Triple<Double, Double, String>>()
 
@@ -160,27 +391,38 @@ internal object PdfTextReader {
                     lineaX = 0.0; lineaY = 0.0; x = 0.0; y = 0.0
                 }
 
-                m.groupValues[2].isNotEmpty() -> {
-                    lineaX += m.groupValues[2].toDoubleOrNull() ?: 0.0
-                    lineaY += m.groupValues[3].toDoubleOrNull() ?: 0.0
+                m.groups[2] != null -> fuente = fuentes[m.groupValues[2]]
+
+                m.groupValues[3].isNotEmpty() -> {
+                    lineaX += m.groupValues[3].toDoubleOrNull() ?: 0.0
+                    lineaY += m.groupValues[4].toDoubleOrNull() ?: 0.0
                     x = lineaX; y = lineaY
                 }
 
-                m.groupValues[4].isNotEmpty() -> {
-                    lineaX = m.groupValues[4].toDoubleOrNull() ?: 0.0
-                    lineaY = m.groupValues[5].toDoubleOrNull() ?: 0.0
+                m.groupValues[5].isNotEmpty() -> {
+                    lineaX = m.groupValues[5].toDoubleOrNull() ?: 0.0
+                    lineaY = m.groupValues[6].toDoubleOrNull() ?: 0.0
                     x = lineaX; y = lineaY
-                }
-
-                m.groups[6] != null -> {
-                    // El kerning va entre cadenas y no aporta caracteres.
-                    val texto = CADENA.findAll(m.groupValues[6])
-                        .joinToString("") { desescapar(it.groupValues[1]) }
-                    if (texto.isNotBlank()) celdas += Triple(x, y, texto)
                 }
 
                 m.groups[7] != null -> {
-                    val texto = desescapar(m.groupValues[7])
+                    // El kerning va entre cadenas y no aporta caracteres. Se
+                    // concatenan los bytes ANTES de traducir: en una fuente de dos
+                    // bytes, decodificar cada trozo por separado partiría el glifo
+                    // que quedara a caballo entre dos cadenas.
+                    val crudo = CADENA.findAll(m.groupValues[7])
+                        .joinToString("") { bytesDeCadena(it) }
+                    val texto = decodificar(crudo, fuente)
+                    if (texto.isNotBlank()) celdas += Triple(x, y, texto)
+                }
+
+                m.groups[8] != null -> {
+                    val texto = decodificar(desescapar(m.groupValues[8]), fuente)
+                    if (texto.isNotBlank()) celdas += Triple(x, y, texto)
+                }
+
+                m.groups[9] != null -> {
+                    val texto = decodificar(deHex(m.groupValues[9]), fuente)
                     if (texto.isNotBlank()) celdas += Triple(x, y, texto)
                 }
             }
@@ -202,24 +444,71 @@ internal object PdfTextReader {
             .map { fila -> fila.sortedBy { it.first }.map { it.third.trim() } }
     }
 
-    /** Convierte los escapes del PDF: octales (`\332` = Ú) y paréntesis. */
-    private fun desescapar(texto: String): String {
-        val conOctales = OCTAL.replace(texto) { m ->
-            m.groupValues[1].toInt(8).toChar().toString()
+    /**
+     * Los bytes de una cadena de un TJ, sea cual sea su notación.
+     *
+     * El grupo 1 del match es la forma literal `(...)` y el 2 la hexadecimal
+     * `<...>`. Solo uno viene lleno.
+     */
+    private fun bytesDeCadena(m: MatchResult): String =
+        if (m.groups[1] != null) desescapar(m.groupValues[1]) else deHex(m.groupValues[2])
+
+    /**
+     * `<00010002>` -> los bytes 0x00 0x01 0x00 0x02, como texto latin-1.
+     *
+     * Es la otra forma de escribir una cadena en un PDF. El export de cuentas de
+     * Bancolombia la usa con fuentes CID, donde cada glifo son dos bytes; se
+     * devuelven crudos para que [decodificar] los junte de a pares y los traduzca
+     * con el `/ToUnicode`, igual que haría con una cadena literal.
+     */
+    private fun deHex(hex: String): String {
+        val limpio = hex.filterNot { it.isWhitespace() }
+        // Un dígito impar al final se completa con 0, según la especificación.
+        val par = if (limpio.length % 2 == 0) limpio else limpio + "0"
+        return buildString {
+            for (i in par.indices step 2) {
+                append((par.substring(i, i + 2).toIntOrNull(16) ?: 0).toChar())
+            }
         }
-        return conOctales
-            .replace("\\(", "(")
-            .replace("\\)", ")")
-            .replace("\\\\", "\\")
     }
 
-    private fun indiceDe(datos: ByteArray, patron: ByteArray, desde: Int): Int {
-        outer@ for (i in desde..datos.size - patron.size) {
-            for (j in patron.indices) {
-                if (datos[i + j] != patron[j]) continue@outer
+    /**
+     * Deshace los escapes de una cadena PDF, byte a byte.
+     *
+     * Hay que cubrir la tabla entera —`\n \r \t \b \f \( \) \\` y los octales—
+     * y no solo los paréntesis: en una fuente de dos bytes, el código `0x0008`
+     * se escribe `\b`, y tratar esos dos caracteres como bytes desplazaba el
+     * resto de la cadena medio glifo. Así, `2.16%` se leía `2.16y`.
+     */
+    internal fun desescapar(texto: String): String = buildString {
+        var i = 0
+        while (i < texto.length) {
+            val c = texto[i]
+            if (c != '\\') {
+                append(c); i++; continue
             }
-            return i
+
+            i++
+            if (i >= texto.length) break
+            val siguiente = texto[i]
+
+            when {
+                siguiente in '0'..'7' -> {
+                    var octal = 0
+                    var digitos = 0
+                    while (i < texto.length && texto[i] in '0'..'7' && digitos < 3) {
+                        octal = octal * 8 + (texto[i] - '0'); i++; digitos++
+                    }
+                    append((octal and 0xFF).toChar())
+                }
+
+                // Una barra al final de línea parte la cadena sin aportar nada.
+                siguiente == '\n' || siguiente == '\r' -> i++
+
+                else -> {
+                    append(PdfDecryptor.escape(siguiente)); i++
+                }
+            }
         }
-        return -1
     }
 }
