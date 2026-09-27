@@ -19,13 +19,14 @@ data class SmsCrudo(
  * no cubría y que ya sí. Sin esta relectura, el único arreglo era esperar al
  * extracto de fin de mes.
  *
- * La ventana es corta a propósito. Releer el histórico completo tardaría, y todo
+ * La ventana es acotada a propósito. Releer el histórico completo tardaría, y todo
  * lo viejo ya debería venir del extracto, que es la fuente certificada; el SMS
- * solo cubre el hueco entre el último corte y hoy.
+ * solo cubre el hueco entre el último corte y hoy. Se dejan 45 días para que ese
+ * hueco quepa entero aunque el último extracto sea de hace más de un mes.
  */
 object LectorSmsRecientes {
 
-    const val DIAS_POR_DEFECTO = 15
+    const val DIAS_POR_DEFECTO = 45
 
     private const val UN_DIA_MS = 24L * 60 * 60 * 1000
 

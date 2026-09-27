@@ -9,6 +9,7 @@ import com.fime.data.repo.MovimientoRepository
 import com.fime.data.repo.StatementRepository
 import com.fime.domain.PeriodoDeCorte
 import com.fime.domain.PeriodoImputado
+import com.fime.ubicacion.Ubicacion
 
 /** Qué pasó con un SMS. Se usa para el log y, más adelante, para avisar en pantalla. */
 sealed interface ResultadoSms {
@@ -55,6 +56,13 @@ class SmsProcessor(
      * pruebas que no miran fechas a construirlo.
      */
     private val statements: StatementRepository? = null,
+    /**
+     * Dónde está el usuario ahora, si activó guardar la ubicación. El SMS llega unos
+     * segundos después de pagar, así que casi siempre sigue en el sitio. Se consulta
+     * **después** de guardar el movimiento: sin señal o sin permiso el movimiento ya
+     * quedó registrado y solo falta el lugar.
+     */
+    private val ubicar: (suspend () -> Ubicacion?)? = null,
 ) {
 
     suspend fun procesar(
@@ -94,7 +102,7 @@ class SmsProcessor(
         // Sin número de producto —"en tu cuenta de Ahorros"— manda la principal.
         val instrumento = datos.last4
             ?.let { instrumentos.obtenerOCrearPorLast4(it, datos.tipoInstrumento) }
-            ?: instrumentos.cuentaPrincipal()
+            ?: instrumentos.cuentaPrincipal(SmsParser.EMISOR)
             ?: return ResultadoSms.NoReconocido
 
         val id = movimientos.registrar(
@@ -108,6 +116,12 @@ class SmsProcessor(
                 rawSms = cuerpo,
             )
         )
+
+        if (id != null && ubicar != null) {
+            runCatching { ubicar?.invoke() }.getOrNull()?.let { lugar ->
+                runCatching { movimientos.guardarUbicacion(id, lugar) }
+            }
+        }
 
         return if (id != null) {
             ResultadoSms.Registrado(

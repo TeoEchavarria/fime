@@ -92,7 +92,7 @@ class SmsParserTest {
     // que el banco empezó a mandar y que antes acababa en la bandeja.
     private val smsCuentaSinAsterisco =
         "Bancolombia: Transferiste \$6,200.00 desde tu cuenta 7462 a la cuenta " +
-            "*3116169570 el 03/08/2026 a las 18:13. ¿Dudas? Llamanos al " +
+            "*1234567890 el 03/08/2026 a las 18:13. ¿Dudas? Llamanos al " +
             "018000931987. Estamos cerca."
 
     @Test
@@ -102,7 +102,7 @@ class SmsParserTest {
         assertEquals(TipoInstrumento.CUENTA, m.tipoInstrumento)
         assertEquals("7462", m.last4)
         assertEquals(6200.0, m.valor, 0.001)
-        assertEquals("Cuenta *3116169570", m.contraparte)
+        assertEquals("Cuenta *1234567890", m.contraparte)
         assertEquals(epoch("2026-08-03T18:13"), m.fechaHora)
     }
 
@@ -185,5 +185,64 @@ class SmsParserTest {
         // 28/07/26 en el de llave, 27/07/2026 en el de cuenta.
         assertEquals(epoch("2026-07-28T15:15"), SmsParser.parse(smsLlave)!!.fechaHora)
         assertEquals(epoch("2026-07-27T16:20"), SmsParser.parse(smsCuenta)!!.fechaHora)
+    }
+
+    // --- Ingresos: los formatos que dejaban la cuenta solo con salidas ---
+
+    @Test
+    fun `una transferencia recibida con el monto antes del remitente`() {
+        // El banco alterna el orden y escribe la cuenta con dos asteriscos.
+        // Sin este formato, tres ingresos de 30 días no entraban.
+        val sms = "Bancolombia: Recibiste una transferencia por $214,260 de ANA HENAO " +
+            "en tu cuenta **7462, el 31/08/2026 a las 16:41. Si tienes dudas, hablemos: 018000931987."
+
+        val m = SmsParser.parse(sms)!!
+
+        assertEquals(TipoMovimiento.TRANSFERENCIA_ENTRADA, m.tipo)
+        assertEquals(TipoInstrumento.CUENTA, m.tipoInstrumento)
+        assertEquals("7462", m.last4)
+        assertEquals(214_260.0, m.valor, 0.01)
+        assertEquals("ANA HENAO", m.contraparte)
+        assertEquals(epoch("2026-08-31T16:41"), m.fechaHora)
+    }
+
+    @Test
+    fun `la nomina entra aunque el banco no diga el numero de cuenta`() {
+        val sms = "Bancolombia: Recibiste un pago de Nomina de GLOBAL MVM SAS por " +
+            "$3,094,561.00 en tu cuenta de Ahorros el 28/08/2026 a las 09:44. " +
+            "Si tienes dudas, llamanos al 018000931987. A tu lado siempre."
+
+        val m = SmsParser.parse(sms)!!
+
+        assertEquals(TipoMovimiento.TRANSFERENCIA_ENTRADA, m.tipo)
+        assertEquals(null, m.last4)
+        assertEquals(3_094_561.0, m.valor, 0.01)
+        assertEquals("GLOBAL MVM SAS", m.contraparte)
+    }
+
+    @Test
+    fun `un pago de proveedor tambien es un ingreso`() {
+        val sms = "Bancolombia: Recibiste un pago PROVEEDOR de SEG DE VIDA SUR por " +
+            "$20,206.00 en tu cuenta de Ahorros el 21/08/2026 a las 13:47."
+
+        val m = SmsParser.parse(sms)!!
+
+        assertEquals(TipoMovimiento.TRANSFERENCIA_ENTRADA, m.tipo)
+        assertEquals(20_206.0, m.valor, 0.01)
+        assertEquals("SEG DE VIDA SUR", m.contraparte)
+    }
+
+    @Test
+    fun `los dos ordenes de la transferencia recibida conviven`() {
+        // El formato viejo, con el remitente antes del monto, sigue funcionando.
+        val viejo = "Bancolombia: Mateo, recibiste una transferencia de Santiago Alexander " +
+            "Gomez Salazar por $39,400.00 en tu cuenta *7462 conectada a la llave " +
+            "1000295140 el 19/08/26 a las 21:00."
+
+        val m = SmsParser.parse(viejo)!!
+
+        assertEquals(TipoMovimiento.TRANSFERENCIA_ENTRADA, m.tipo)
+        assertEquals(39_400.0, m.valor, 0.01)
+        assertEquals("Santiago Alexander Gomez Salazar", m.contraparte)
     }
 }

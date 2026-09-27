@@ -10,6 +10,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.fime.MainActivity
 import com.fime.R
 import com.fime.data.db.entity.TipoMovimiento
+import com.fime.protocolo.AvisoMovimientoDto
 import com.fime.ui.comoPesos
 
 /**
@@ -21,7 +22,20 @@ import com.fime.ui.comoPesos
  */
 class NotificadorSms(private val context: Context) {
 
-    fun avisar(resultado: ResultadoSms.Registrado) {
+    /**
+     * @param aviso a qué bolsillo o categoría pertenece el movimiento y cómo va
+     *   ese bolsillo. Si viene, **eso** es el título: lo primero que se quiere
+     *   saber de un gasto es de dónde se descuenta. Null cuando no se pudo
+     *   resolver, y entonces queda el título genérico de antes.
+     * @param soloTelefono true cuando el reloj ya mostró su propio aviso: la
+     *   notificación se marca como local para que Wear OS no la duplique en la
+     *   muñeca.
+     */
+    fun avisar(
+        resultado: ResultadoSms.Registrado,
+        aviso: AvisoMovimientoDto? = null,
+        soloTelefono: Boolean = false,
+    ) {
         val gestor = NotificationManagerCompat.from(context)
         crearCanal(gestor)
 
@@ -33,15 +47,34 @@ class NotificadorSms(private val context: Context) {
             ?.let { "$detalle\n${it.descripcion}" }
             ?: detalle
 
-        val notificacion = NotificationCompat.Builder(context, CANAL)
+        val constructor = NotificationCompat.Builder(context, CANAL)
             .setSmallIcon(R.drawable.ic_notificacion)
-            .setContentTitle(titulo(resultado.datos.tipo))
+            .setContentTitle(aviso?.let { "${it.emoji} ${it.destino}".trim() } ?: titulo(resultado.datos.tipo))
             .setContentText(detalle)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(conPeriodo))
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText(listOfNotNull(conPeriodo, aviso?.let(::lineaDeBolsillo)).joinToString("\n"))
+            )
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
+            .setLocalOnly(soloTelefono)
             .setContentIntent(abrirLaApp())
-            .build()
+
+        if (aviso != null) {
+            constructor.setColor(aviso.color)
+            // «Compra · Alimentación»: el tipo y, si el título es un bolsillo, la
+            // categoría de la que viene.
+            constructor.setSubText(
+                if (aviso.esBolsillo) "${aviso.tipo} · ${aviso.categoria}" else aviso.tipo
+            )
+            val gastado = aviso.gastado
+            val tope = aviso.tope
+            if (gastado != null && tope != null && tope > 0.0) {
+                val porcentaje = (gastado / tope * 100).toInt().coerceIn(0, 100)
+                constructor.setProgress(100, porcentaje, false)
+            }
+        }
+        val notificacion = constructor.build()
 
         try {
             // En Android 13+ sin POST_NOTIFICATIONS esto no muestra nada; no es error.
@@ -101,6 +134,15 @@ class NotificadorSms(private val context: Context) {
         } catch (e: SecurityException) {
             // Igual que en `avisar`: un aviso perdido no puede tumbar la recepción.
         }
+    }
+
+    /** `Mercado: $ 388.000 de $ 800.000 · quedan $ 412.000`, o cuánto se pasó. */
+    private fun lineaDeBolsillo(aviso: AvisoMovimientoDto): String? {
+        val gastado = aviso.gastado ?: return null
+        val tope = aviso.tope ?: return null
+        val resto = tope - gastado
+        val cierre = if (resto >= 0) "quedan ${resto.comoPesos()}" else "te pasaste ${(-resto).comoPesos()}"
+        return "${aviso.destino}: ${gastado.comoPesos()} de ${tope.comoPesos()} · $cierre"
     }
 
     private fun titulo(tipo: TipoMovimiento): String = when (tipo) {

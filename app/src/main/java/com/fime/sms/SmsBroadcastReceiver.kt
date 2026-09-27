@@ -40,6 +40,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
             movimientos = app.container.movimientos,
             noReconocidos = app.container.smsNoReconocidoDao,
             statements = app.container.statements,
+            ubicar = { app.container.ubicacionDelGasto() },
         )
 
         // onReceive corre en el hilo principal y el receptor se destruye al volver:
@@ -57,8 +58,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 // Solo se avisa de lo que efectivamente entró: un duplicado o un
                 // SMS no reconocido no cambian nada que el usuario deba mirar ya.
                 when (resultado) {
-                    is ResultadoSms.Registrado ->
-                        NotificadorSms(context.applicationContext).avisar(resultado)
+                    is ResultadoSms.Registrado -> avisarRegistro(context, app, resultado)
 
                     // Un formato que el parser no cubre se avisa igual: es un
                     // movimiento real que no quedó registrado, y enterarse hoy
@@ -76,6 +76,39 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 pending.finish()
             }
         }
+    }
+
+    /**
+     * Avisa del movimiento en el reloj y en el teléfono.
+     *
+     * Si el reloj lo recibió, la notificación del teléfono se queda local: Wear
+     * OS puentea por defecto las del teléfono al reloj, y se vería dos veces.
+     * Si no hay reloj con Fime —o no está al alcance— el teléfono notifica como
+     * siempre, y si Wear OS puentea, el título ya lleva el bolsillo.
+     *
+     * Nada de esto puede impedir el aviso del teléfono: el movimiento ya está
+     * guardado y cualquier fallo del reloj se trata como «sin reloj».
+     */
+    private suspend fun avisarRegistro(
+        context: Context,
+        app: FimeApp,
+        resultado: ResultadoSms.Registrado,
+    ) {
+        val reloj = app.container.reloj
+        val aviso = runCatching { reloj.avisoDe(resultado.movimientoId, resultado.alias) }.getOrNull()
+
+        // Con tope propio: buscar el reloj no puede gastarse el margen que le
+        // queda al receptor para publicar la notificación del teléfono.
+        val enElReloj = aviso != null && runCatching {
+            withTimeoutOrNull(RELOJ_TIMEOUT_MS) { reloj.enviarAlReloj(aviso) } == true
+        }.getOrDefault(false)
+
+        NotificadorSms(context.applicationContext).avisar(resultado, aviso, soloTelefono = enElReloj)
+
+        // El gasto nuevo cambió el resumen. Se publica aquí y no solo desde el
+        // observador de la app: el proceso del receptor puede morir antes de que
+        // su espera termine.
+        runCatching { withTimeoutOrNull(RELOJ_TIMEOUT_MS) { reloj.publicarResumen() } }
     }
 
     private fun loguear(resultado: ResultadoSms?) {
@@ -100,5 +133,6 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
     private companion object {
         const val TAG = "FimeSms"
         const val TIMEOUT_MS = 8_000L
+        const val RELOJ_TIMEOUT_MS = 3_000L
     }
 }

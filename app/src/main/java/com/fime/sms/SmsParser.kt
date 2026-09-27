@@ -34,6 +34,15 @@ data class MovimientoSms(
  */
 object SmsParser {
 
+    /**
+     * El banco cuyos formatos entiende este parser.
+     *
+     * Lo necesita quien imputa un movimiento sin número de producto: con varias
+     * cuentas registradas hay que saber de cuál banco viene el aviso. Ver
+     * `InstrumentoRepository.cuentaPrincipal`.
+     */
+    const val EMISOR = "Bancolombia"
+
     /** Fragmento de monto: cubre `COP5.600,00`, `$5,000.00` y `$4,500`. */
     private const val MONTO = """((?:COP|\$)?\s?[\d.,]+)"""
 
@@ -55,11 +64,12 @@ object SmsParser {
     /**
      * La cuenta propia dentro del mensaje.
      *
-     * El asterisco es opcional porque el banco escribe las dos formas: `tu cuenta
-     * *1234` en unos mensajes y `tu cuenta 7462` en otros. Exigirlo dejaba los
-     * segundos en la bandeja de no reconocidos.
+     * El asterisco es opcional y puede venir doble: el banco escribe las tres
+     * formas —`tu cuenta *1234`, `tu cuenta 7462` y `tu cuenta **7462`— y a
+     * veces las tres en el mismo mes. Exigir uno solo dejaba los avisos de
+     * transferencia recibida en la bandeja de no reconocidos.
      */
-    private const val CUENTA_PROPIA = """cuenta\s+\*?(\d{4})"""
+    private const val CUENTA_PROPIA = """cuenta\s+\*{0,2}(\d{4})"""
 
     private class Patron(
         val nombre: String,
@@ -98,6 +108,31 @@ object SmsParser {
                 RegexOption.IGNORE_CASE,
             ),
         ) { (remitente, monto, last4, fecha, hora) ->
+            construir(
+                tipo = TipoMovimiento.TRANSFERENCIA_ENTRADA,
+                tipoInstrumento = TipoInstrumento.CUENTA,
+                last4 = last4,
+                monto = monto,
+                contraparte = remitente,
+                fecha = fecha,
+                hora = hora,
+            )
+        },
+
+        // "Recibiste una transferencia por $214,260 de ANA HENAO en tu cuenta
+        //  **7462, el 31/08/2026 a las 16:41"
+        //
+        // Es el mismo hecho que `transferencia_entrante` pero con el monto y el
+        // remitente al revés, y la cuenta con dos asteriscos. Sin este patrón los
+        // ingresos por transferencia no entraban: en 30 días se perdieron
+        // $334.260 en tres mensajes, y la cuenta solo acumulaba salidas.
+        Patron(
+            nombre = "transferencia_entrante_monto_primero",
+            regex = Regex(
+                """recibiste\s+una\s+transferencia\s+por\s+$MONTO\s+de\s+(.+?)\s+en\s+tu\s+$CUENTA_PROPIA,?\s+$FECHA_HORA""",
+                RegexOption.IGNORE_CASE,
+            ),
+        ) { (monto, remitente, last4, fecha, hora) ->
             construir(
                 tipo = TipoMovimiento.TRANSFERENCIA_ENTRADA,
                 tipoInstrumento = TipoInstrumento.CUENTA,
@@ -152,7 +187,7 @@ object SmsParser {
             )
         },
 
-        // "MATEO ECHAVARRIA SIERRA pagaste $59,000.00 por codigo QR desde tu
+        // "JUAN PEREZ GOMEZ pagaste $59,000.00 por codigo QR desde tu
         //  cuenta *7462 a la llave 0092355686 el 19/08/2026 a las 20:59"
         //
         // Va con "pagaste", no con "transferiste", y nombra la cuenta ANTES que
