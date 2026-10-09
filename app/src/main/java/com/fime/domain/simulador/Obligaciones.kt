@@ -71,7 +71,24 @@ object Obligaciones {
 
         if (total <= 1) return null
 
-        val restantes = total - actual + 1 - cuotasYaPagadas
+        // Que el corte vigente se haya pagado solo cubre lo que ese corte facturó.
+        // Una compra diferida posterior —BOLD*HUGGER, 3 cuotas, del 18 de
+        // septiembre— todavía no ha cobrado su primera cuota: descontársela
+        // dejaba 2 de las 3 y $44.367 de deuda sin explicar.
+        val pagadasDeEstaCompra = if (m.conciliado) cuotasYaPagadas else 0
+
+        val restantesPorEtiqueta = total - actual + 1 - pagadasDeEstaCompra
+        if (restantesPorEtiqueta <= 0) return null
+
+        // Manda el saldo del banco, no la etiqueta "n/m". Cuando una compra se
+        // rediferió o se abonó a capital, el banco mantiene la etiqueta del plan
+        // original pero el capital que queda es otro: en septiembre de 2026 la
+        // Gold figuraba con $4.180.262 de capital diferido contra los $3.479.694
+        // que el propio extracto reporta, y los $700.569 de más se los comía lo
+        // que de verdad se compró a una cuota, así que el próximo corte salía
+        // $700.000 por debajo de lo real.
+        val (restantes, capitalPorCuota) =
+            repartirSegunSaldo(m, cuota, restantesPorEtiqueta, pagadasDeEstaCompra)
         if (restantes <= 0) return null
 
         return Obligacion(
@@ -79,13 +96,49 @@ object Obligaciones {
             descripcion = m.contraparte,
             valorOriginal = m.valor,
             instrumentoId = m.instrumentoId,
-            cuotaCapital = cuota,
+            cuotaCapital = capitalPorCuota,
             cuotasRestantes = restantes,
             tasaMensual = m.interesMensual ?: tasaMensual,
             cuotasTotales = total,
             categoriaId = categorizador.de(m),
         )
     }
+
+    /**
+     * Cuántas cuotas le quedan a la compra según el capital que el banco dice
+     * que sigue vivo, y de cuánto es cada una.
+     *
+     * El `saldoPendiente` del extracto es el capital **después** de la cuota que
+     * ese corte facturó. Si esa cuota todavía no se paga, sigue siendo deuda: se
+     * suma. El resultado se reparte en partes iguales para conservar el
+     * invariante `saldo = cuota × cuotas` que usa el motor; la última cuota real
+     * puede ser menor, y repartir evita inventar capital con el redondeo.
+     *
+     * Sin saldo del banco (una compra que entró por SMS) no hay nada que
+     * contrastar y se queda la cuenta por etiqueta.
+     */
+    private fun repartirSegunSaldo(
+        m: Movimiento,
+        cuota: Double,
+        restantesPorEtiqueta: Int,
+        cuotasYaPagadas: Int,
+    ): Pair<Int, Double> {
+        val saldo = m.saldoPendiente
+        if (saldo == null || !m.conciliado || cuota <= 0.005) {
+            return restantesPorEtiqueta to cuota
+        }
+
+        val sinPagar = if (cuotasYaPagadas > 0) 0.0 else cuota
+        val capitalVivo = saldo + sinPagar
+        if (capitalVivo <= 0.005) return 0 to cuota
+
+        // La tolerancia absorbe los centavos del banco (28,0000001 cuotas no son 29).
+        val restantes = kotlin.math.ceil(capitalVivo / cuota - TOLERANCIA_EN_CUOTAS).toInt()
+            .coerceAtLeast(1)
+        return restantes to capitalVivo / restantes
+    }
+
+    private const val TOLERANCIA_EN_CUOTAS = 0.02
 
     /** Cuota de capital que se cobra este mes por el conjunto. */
     fun capitalDelMes(obligaciones: List<Obligacion>): Double =

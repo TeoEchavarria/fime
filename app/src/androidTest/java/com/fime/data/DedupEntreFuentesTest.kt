@@ -167,4 +167,107 @@ class DedupEntreFuentesTest {
 
         assertEquals(true, otro != null)
     }
+
+    // --- Lo anotado a mano, que el banco fecha distinto -----------------------
+
+    private fun aMano(valor: Double, fecha: String, hora: Int = 17) = compra(
+        valor = valor,
+        fecha = fecha,
+        hora = hora,
+        descripcion = "Pago Credito",
+        tipo = TipoMovimiento.TRANSFERENCIA_SALIDA,
+    ).copy(fuente = FuenteMovimiento.MANUAL)
+
+    private fun delBanco(valor: Double, fecha: String, hora: Int = 4) = compra(
+        valor = valor,
+        fecha = fecha,
+        hora = hora,
+        descripcion = "PAGO CREDITO SUC VIRTUAL",
+        tipo = TipoMovimiento.TRANSFERENCIA_SALIDA,
+    )
+
+    @Test
+    fun loAnotadoAManoUnDiaAntesNoSeDuplicaConElExtracto() = runTest {
+        // El caso real: el pago del crédito se anotó el 3 y el banco lo asentó
+        // el 2. Antes entraba dos veces y la cuenta se iba $467.188 al rojo.
+        movimientos.registrar(aMano(467_188.0, "2026-08-03"))
+
+        val extracto = movimientos.registrarLote(listOf(delBanco(467_188.0, "2026-08-02")))
+
+        assertEquals("Es el mismo pago", 0, extracto.nuevos)
+        assertEquals(1, extracto.duplicados)
+
+        val guardados = db.movimientoDao().observarRecientes(50).first()
+        assertEquals(1, guardados.size)
+        assertEquals(467_188.0, guardados.single().valor, 0.01)
+        // Gana lo guardado, pero queda marcado como confirmado por el banco.
+        assertEquals(FuenteMovimiento.MANUAL, guardados.single().fuente)
+        assertEquals(true, guardados.single().conciliado)
+    }
+
+    @Test
+    fun tambienCuandoElBancoLoAsientaUnDiaDespues() = runTest {
+        movimientos.registrar(aMano(467_188.0, "2026-08-02"))
+
+        val extracto = movimientos.registrarLote(listOf(delBanco(467_188.0, "2026-08-03")))
+
+        assertEquals(0, extracto.nuevos)
+        assertEquals(1, db.movimientoDao().observarRecientes(50).first().size)
+    }
+
+    @Test
+    fun dosDiasDeDiferenciaYaSonDosMovimientos() = runTest {
+        // El margen es de un día. Más allá son pagos distintos y juntarlos
+        // escondería dinero que sí salió.
+        movimientos.registrar(aMano(467_188.0, "2026-08-04"))
+
+        val extracto = movimientos.registrarLote(listOf(delBanco(467_188.0, "2026-08-02")))
+
+        assertEquals(1, extracto.nuevos)
+        assertEquals(2, db.movimientoDao().observarRecientes(50).first().size)
+    }
+
+    @Test
+    fun laCoincidenciaExactaGanaSobreLaDelDiaVecino() = runTest {
+        // Dos pagos iguales en días seguidos, los dos anotados a mano. El
+        // extracto trae los dos: cada uno tiene que casar con el suyo, no los
+        // dos con el primero.
+        movimientos.registrar(aMano(467_188.0, "2026-08-02"))
+        movimientos.registrar(aMano(467_188.0, "2026-08-03"))
+
+        val extracto = movimientos.registrarLote(
+            listOf(delBanco(467_188.0, "2026-08-02"), delBanco(467_188.0, "2026-08-03"))
+        )
+
+        assertEquals(0, extracto.nuevos)
+        assertEquals(2, db.movimientoDao().observarRecientes(50).first().size)
+    }
+
+    @Test
+    fun elMargenNoAplicaAlSms() = runTest {
+        // El SMS lleva la fecha del banco, así que un día de diferencia sí es
+        // otro movimiento. Ensanchar el margen aquí borraría gastos reales.
+        movimientos.registrar(
+            compra(50_000.0, "2026-08-02", tipo = TipoMovimiento.TRANSFERENCIA_SALIDA)
+                .copy(fuente = FuenteMovimiento.SMS)
+        )
+
+        val extracto = movimientos.registrarLote(
+            listOf(delBanco(50_000.0, "2026-08-03"))
+        )
+
+        assertEquals(1, extracto.nuevos)
+        assertEquals(2, db.movimientoDao().observarRecientes(50).first().size)
+    }
+
+    @Test
+    fun unaEntradaAManoNoCasaConUnaSalidaDelBanco() = runTest {
+        movimientos.registrar(
+            aMano(467_188.0, "2026-08-03").copy(tipo = TipoMovimiento.TRANSFERENCIA_ENTRADA)
+        )
+
+        val extracto = movimientos.registrarLote(listOf(delBanco(467_188.0, "2026-08-02")))
+
+        assertEquals(1, extracto.nuevos)
+    }
 }

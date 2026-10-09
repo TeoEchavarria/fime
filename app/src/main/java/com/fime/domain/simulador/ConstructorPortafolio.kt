@@ -67,6 +67,46 @@ data class Portafolio(
     val totalPagandoLoExigido: Double get() = base.totalAPagar
     val totalSosteniendo: Double get() = sosteniendo.totalAPagar
 
+    /**
+     * Lo que se debe en una sola clase de producto: cuánto va en tarjetas y
+     * cuánto en créditos. El total mezclado no deja ver lo de las tarjetas, que
+     * son unos pocos millones al lado de un crédito de veinte.
+     */
+    fun deudaEn(clase: ClaseProducto): Double =
+        desglose.lineas.filter { it.clase == clase }.sumOf { it.saldo }
+
+    /**
+     * El mismo portafolio, contando solo los productos de [ids].
+     *
+     * Sirve para preguntar "¿en cuánto salgo de las tarjetas?" sin que el plazo
+     * del crédito —diez años— tape todo lo demás. Se filtra la foto y se vuelve
+     * a proyectar con el mismo motor, así que cada producto aporta exactamente lo
+     * mismo que en el total.
+     *
+     * Con todos elegidos devuelve el mismo objeto: la cuota de manejo de una
+     * tarjeta sin deuda sigue cobrándose y solo el total la conoce.
+     */
+    fun soloDe(ids: Set<Long>): Portafolio {
+        if (productos.all { it.instrumentoId in ids }) return this
+
+        val elegidos = productos.filter { it.instrumentoId in ids }
+        return copy(
+            snapshot = snapshot.copy(
+                obligaciones = snapshot.obligaciones.filter { it.instrumentoId in ids },
+                creditos = snapshot.creditos.filter { it.id in ids },
+                cuotaManejo = elegidos
+                    .filter { it.clase == ClaseProducto.TARJETA }
+                    .sumOf { it.cargosFijos },
+            ),
+            desglose = DesglosePago(desglose.lineas.filter { it.instrumentoId in ids }),
+            deudaTotal = desglose.lineas.filter { it.instrumentoId in ids }.sumOf { it.saldo },
+            faltaDeEsteCorte = elegidos.sumOf { it.faltaDelCorte },
+            // Los avisos nombran el producto: solo quedan los de los elegidos.
+            avisos = avisos.filter { aviso -> elegidos.any { aviso.contains(it.nombre) } },
+            productos = elegidos,
+        )
+    }
+
     companion object {
         val VACIO = Portafolio(Snapshot(), DesglosePago.VACIO, 0.0, 0.0)
     }
@@ -106,6 +146,8 @@ data class ProductoEnPlan(
      */
     val ultimoCorte: Long? = null,
     val cortePagado: Boolean = false,
+    /** Lo que falta por pagar del corte vigente de este producto. */
+    val faltaDelCorte: Double = 0.0,
 )
 
 /**
@@ -172,6 +214,7 @@ object ConstructorPortafolio {
             obligaciones += propias
 
             val cargos = extracto?.otrosCargos ?: 0.0
+            val faltaDelCorte = pendienteDelCorte(extracto, movs)
             enPlan += ProductoEnPlan(
                 instrumentoId = tarjeta.id,
                 nombre = tarjeta.alias,
@@ -179,6 +222,7 @@ object ConstructorPortafolio {
                 cargosFijos = cargos,
                 ultimoCorte = extracto?.periodoFin,
                 cortePagado = cortePagado,
+                faltaDelCorte = faltaDelCorte,
             )
             lineas += LineaDePago(
                 instrumentoId = tarjeta.id,
@@ -191,7 +235,7 @@ object ConstructorPortafolio {
                 deudasVivas = propias.size,
             )
 
-            falta += pendienteDelCorte(extracto, movs)
+            falta += faltaDelCorte
         }
 
         val creditos = productos
@@ -245,6 +289,7 @@ object ConstructorPortafolio {
                 ultimoCorte = extracto?.periodoFin,
                 cortePagado = extracto != null &&
                     yaSePagoElCorte(extracto, porInstrumento[c.id].orEmpty()),
+                faltaDelCorte = pendienteDelCorte(extracto, porInstrumento[c.id].orEmpty()),
             )
             lineas += LineaDePago(
                 instrumentoId = c.id,
@@ -295,7 +340,31 @@ object ConstructorPortafolio {
         categorizador: Categorizador,
         cuotasYaPagadas: Int,
     ): List<Obligacion> {
-        val diferidas = Obligaciones.activas(movs, tasa, categorizador, cuotasYaPagadas)
+        val sinTopar = Obligaciones.activas(
+            movs.filter { sigueListadaEnElExtracto(it, extracto) },
+            tasa,
+            categorizador,
+            cuotasYaPagadas,
+        )
+
+        // Las cuotas no pueden sumar más capital que la deuda del producto. Si
+        // pasa, el detalle está desfasado respecto del saldo —un extracto nuevo
+        // sin importar, o compras ya terminadas— y cobrar ese exceso mandaría al
+        // plan una cuota por una deuda que no existe. Se recorta a prorrata y se
+        // avisa, en vez de dejar que el plan pida más de lo que se debe.
+        val cubiertoSinTopar = sinTopar.sumOf { it.saldoPendiente }
+        val diferidas = if (cubiertoSinTopar > deuda + 0.5) {
+            // Un desfase de centavos o de un saldo a favor aplicado no merece aviso.
+            if (cubiertoSinTopar - deuda > maxOf(5_000.0, deuda * 0.02)) {
+                avisos += "El detalle de cuotas de ${tarjeta.alias} suma " +
+                    "${"%,.0f".format(cubiertoSinTopar)} y su deuda es ${"%,.0f".format(deuda)}: " +
+                    "importa su último extracto para ajustarlo"
+            }
+            val factor = deuda / cubiertoSinTopar
+            sinTopar.map { it.copy(cuotaCapital = it.cuotaCapital * factor) }
+        } else {
+            sinTopar
+        }
         val cubierto = diferidas.sumOf { it.saldoPendiente }
         val sinDiferir = (deuda - cubierto).coerceAtLeast(0.0)
 
@@ -328,6 +397,24 @@ object ConstructorPortafolio {
         }
 
         return listOf(inferidaDelMinimo(tarjeta, extracto, deuda, tasa, avisos))
+    }
+
+    /**
+     * ¿El último extracto todavía lista esta compra?
+     *
+     * El banco imprime en cada corte **todas** las compras diferidas vivas
+     * ("movimientos antes del periodo"), así que una que quedó atada a un
+     * extracto anterior y no fue refrescada por el último ya terminó de pagarse.
+     * Sin este filtro, tres compras de MercadoPago de la Blue —cuyas terceras
+     * cuotas el corte de septiembre ya cobró— seguían proyectando $284.287 de
+     * capital contra una deuda real de $186.666.
+     *
+     * Las compras sin extracto (SMS, export) no se pueden juzgar así y se conservan.
+     */
+    private fun sigueListadaEnElExtracto(m: Movimiento, extracto: Statement?): Boolean {
+        val ultimo = extracto?.id?.takeIf { it != 0L } ?: return true
+        val suyo = m.statementId ?: return true
+        return suyo == ultimo
     }
 
     /**

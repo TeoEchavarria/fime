@@ -44,8 +44,8 @@ fun ContrasenaPdfDialog(
                     Text(it, style = MaterialTheme.typography.bodySmall)
                 }
                 Text(
-                    text = "Bancolombia protege los extractos con tu número de cédula, " +
-                        "sin puntos ni espacios.",
+                    text = "Los bancos protegen los extractos con tu número de cédula, " +
+                        "sin puntos ni espacios. Es así en Bancolombia y en Nu.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
 

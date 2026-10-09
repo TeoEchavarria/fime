@@ -10,14 +10,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,36 +30,33 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.fime.domain.simulador.ClaseProducto
-import com.fime.domain.simulador.Comparacion
-import com.fime.domain.simulador.DesglosePago
-import com.fime.domain.simulador.Estrategia
-import com.fime.domain.simulador.MesProyectado
-import com.fime.domain.simulador.ModoAbono
-import com.fime.domain.simulador.Obligacion
+import com.fime.domain.simulador.Meta
+import com.fime.domain.simulador.PlanDePago
 import com.fime.domain.simulador.Proyeccion
-import com.fime.domain.simulador.ResultadoSimulacion
+import com.fime.domain.simulador.ResultadoPlan
+import com.fime.ui.ChipElegible
 import com.fime.ui.TarjetaBorde
 import com.fime.ui.comoPesos
+import com.fime.ui.comoPesosCorto
+import com.fime.ui.mesesComoTexto
 
 /**
- * Los tres simuladores sobre el plan de pagos.
+ * Planes de pago armados con lo que ya se debe.
  *
- * Todo resultado se muestra **contra la situación actual**, nunca en absoluto:
- * "vas a pagar 12 millones de interés" no dice nada; "pagas 800 mil más" sí.
+ * Arriba, la situación en una frase y los intereses resumidos por tramos. Luego,
+ * tres planes listos —salir en uno, dos o tres años— y debajo el plan propio:
+ * el usuario dice qué quiere y recibe una cifra mensual. No hay tabla mes a mes:
+ * todo resultado se dice contra lo que pasaría pagando solo lo exigido.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SimuladorScreen(
     estado: EstadoSimulador,
-    onSimulador: (Simulador) -> Unit,
-    onMonto: (Double) -> Unit,
-    onCuotas: (Int) -> Unit,
-    onEstrategia: (Estrategia) -> Unit,
-    onModo: (ModoAbono) -> Unit,
-    onObligacion: (Long) -> Unit,
-    onPlazo: (Int) -> Unit,
+    onTipo: (TipoDeMeta) -> Unit,
+    onMeses: (Int?) -> Unit,
+    onTopeInteres: (Double?) -> Unit,
     onIngreso: (Double?) -> Unit,
+    onPorcentajeLibre: (Int) -> Unit,
+    onElegirSugerido: (PlanDePago) -> Unit,
     /**
      * La tarjeta de exportar a Excel. Llega como ranura y no incrustada para que
      * esta pantalla siga sin saber nada de la generación del archivo.
@@ -79,45 +79,27 @@ fun SimuladorScreen(
             item { FaltaTasa() }
         }
 
-        item { PlanActual(estado.proyeccionBase, estado.obligaciones.size) }
-
-        if (estado.desglose.lineas.isNotEmpty()) {
-            item { DeDondeSale(estado.desglose) }
+        estado.referencia?.let { referencia ->
+            item { TuSituacion(estado.deudaTotal, referencia) }
         }
 
-        item { CampoIngreso(estado.ingresoBase, onIngreso) }
-
-        item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Simulador.entries.forEach { s ->
-                    FilterChip(
-                        selected = estado.simuladorActivo == s,
-                        onClick = { onSimulador(s) },
-                        label = { Text(s.etiqueta) },
-                    )
-                }
-            }
+        if (estado.sugeridos.isNotEmpty()) {
+            item { PlanesSugeridos(estado.sugeridos, onElegirSugerido) }
         }
 
         item {
-            when (estado.simuladorActivo) {
-                Simulador.ANADIR -> EntradaAnadir(estado, onMonto, onCuotas)
-                Simulador.ABONAR -> EntradaAbonar(estado, onMonto, onEstrategia, onModo)
-                Simulador.SOSTENER -> EntradaSostener(estado, onMonto)
-                Simulador.REDIFERIR -> EntradaRediferir(estado, onObligacion, onPlazo)
-            }
+            ArmaTuPlan(
+                estado = estado,
+                onTipo = onTipo,
+                onMeses = onMeses,
+                onTopeInteres = onTopeInteres,
+                onIngreso = onIngreso,
+                onPorcentajeLibre = onPorcentajeLibre,
+            )
         }
 
         estado.resultado?.let { r ->
-            item { Resultado(r) }
-
-            if (r is ResultadoSimulacion.Ok) {
-                item { Encabezado("Mes a mes con el cambio") }
-                item { CabeceraTabla() }
-                items(r.comparacion.escenario.meses.take(48)) { mes ->
-                    FilaMes(mes, r.comparacion.base.meses.getOrNull(mes.numero - 1))
-                }
-            }
+            item { Resultado(r, estado) }
         }
 
         item { exportar() }
@@ -157,303 +139,187 @@ private fun FaltaTasa() {
     }
 }
 
+/** Lo que pasa si no se hace nada distinto: la referencia de todos los planes. */
 @Composable
-private fun PlanActual(proyeccion: Proyeccion?, obligaciones: Int) {
-    proyeccion ?: return
-
+private fun TuSituacion(deuda: Double, referencia: Proyeccion) {
     TarjetaBorde(
         modifier = Modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.primary,
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text("Tu plan actual", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = "$obligaciones deudas, cada una con su plazo y su tasa",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "Si pagas solo lo que te exijan",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
             )
+            Dato("Debes hoy", deuda.comoPesos())
+            Dato("Quedas libre en", mesesComoTexto(referencia.mesesLibreDeDeuda))
+            Dato("Intereses que faltan", referencia.interesTotalRemanente.comoPesos(), alerta = true)
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
 
-            Dato("Pagas el próximo mes", proyeccion.pagoDelPrimerMes.comoPesos())
-            Dato("Quedas libre en", "${proyeccion.mesesLibreDeDeuda} meses")
-            Dato("Intereses que faltan", proyeccion.interesTotalRemanente.comoPesos())
-
-            proyeccion.picoDeCarga?.let { (mes, carga) ->
-                Dato(
-                    etiqueta = "Mes más apretado",
-                    valor = "mes $mes · ${(carga * 100).toInt()} % del ingreso",
-                    alerta = carga > 0.5,
-                )
-            }
+            ResumenDeIntereses(referencia)
         }
     }
 }
 
 /**
- * De dónde sale la cuota del próximo mes.
- *
- * "Pagas $1.163.102" no le sirve a nadie para decidir: no dice cuánto se lleva el
- * crédito, cuánto las tarjetas, ni qué parte de ese giro baja la deuda de verdad.
- * Los totales de aquí son los mismos del primer mes del plan de arriba.
+ * Tres planes listos, sin preguntar nada: la cuota fija más baja con la que se
+ * sale en uno, dos y tres años. Tocar uno lo abre abajo con su detalle.
  */
 @Composable
-private fun DeDondeSale(desglose: DesglosePago) {
+private fun PlanesSugeridos(planes: List<PlanDePago>, onElegir: (PlanDePago) -> Unit) {
     TarjetaBorde(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                "De dónde sale ese pago",
+                "Planes para salir antes",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = if (desglose.hayVariosProductos) {
-                    "Los ${desglose.total.comoPesos()} del próximo mes, producto por producto"
-                } else {
-                    "Los ${desglose.total.comoPesos()} del próximo mes"
-                },
-                style = MaterialTheme.typography.bodySmall,
+                text = "La cuota fija más baja para cada plazo. Lo que pase de lo " +
+                    "exigido va a la deuda que más intereses te ahorra.",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            HorizontalDivider(Modifier.padding(vertical = 6.dp))
-
-            desglose.lineas.forEach { linea ->
-                Row(
+            planes.forEach { plan ->
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                TarjetaBorde(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    onClick = { onElegir(plan) },
                 ) {
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Salir en " + mesesComoTexto(plan.meses),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = plan.cuotaFija.comoPesosCorto() + " al mes",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         Text(
-                            text = linea.nombre,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
+                            text = "Intereses ${plan.intereses.comoPesosCorto()} · " +
+                                "te ahorras ${plan.interesAhorrado.comoPesosCorto()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        AvisoExigeMas(plan)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Cuándo el banco pide más que la cuota del plan, si pasa. */
+@Composable
+private fun AvisoExigeMas(plan: PlanDePago) {
+    val meses = plan.mesesQueExigenMas
+    if (meses.isEmpty()) return
+    val primero = meses.first().numero
+    val ultimo = meses.last().numero
+    val cuando = when {
+        primero == ultimo -> "el mes $primero"
+        ultimo - primero + 1 == meses.size -> "los meses $primero a $ultimo"
+        else -> "${meses.size} meses"
+    }
+    Text(
+        text = "⚠ En $cuando el banco te exige más: hasta ${plan.pagoMaximo.comoPesosCorto()}.",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.error,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ArmaTuPlan(
+    estado: EstadoSimulador,
+    onTipo: (TipoDeMeta) -> Unit,
+    onMeses: (Int?) -> Unit,
+    onTopeInteres: (Double?) -> Unit,
+    onIngreso: (Double?) -> Unit,
+    onPorcentajeLibre: (Int) -> Unit,
+) {
+    TarjetaBorde(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                "Arma tu plan",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                TipoDeMeta.entries.forEachIndexed { i, tipo ->
+                    SegmentedButton(
+                        selected = estado.tipo == tipo,
+                        onClick = { onTipo(tipo) },
+                        shape = SegmentedButtonDefaults.itemShape(i, TipoDeMeta.entries.size),
+                    ) { Text(tipo.etiqueta, maxLines = 1) }
+                }
+            }
+
+            when (estado.tipo) {
+                TipoDeMeta.MESES -> {
+                    CampoNumero(
+                        valor = estado.meses?.toDouble(),
+                        etiqueta = "¿En cuántos meses quieres salir?",
+                        sufijo = "meses",
+                        onCambio = { onMeses(it?.toInt()) },
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(6, 12, 18, 24, 36, 48).forEach { n ->
+                            ChipElegible(
+                                elegido = estado.meses == n,
+                                onClick = { onMeses(n) },
+                                texto = "$n",
+                            )
+                        }
+                    }
+                }
+
+                TipoDeMeta.INTERESES -> {
+                    CampoNumero(
+                        valor = estado.topeInteres,
+                        etiqueta = "Lo máximo que quieres pagar en intereses",
+                        prefijo = "$",
+                        onCambio = onTopeInteres,
+                    )
+                    estado.referencia?.let {
                         Text(
-                            text = linea.clase.etiqueta + " · debes " + linea.saldo.comoPesos(),
+                            text = "Pagando solo lo exigido serían " +
+                                it.interesTotalRemanente.comoPesos() + ".",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text(
-                        text = linea.total.comoPesos(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
                 }
 
-                Text(
-                    text = buildString {
-                        append("baja tu deuda ${linea.capital.comoPesos()}")
-                        append(" · intereses ${linea.interes.comoPesos()}")
-                        if (linea.cargosFijos > 0) {
-                            append(" · seguros y manejo ${linea.cargosFijos.comoPesos()}")
+                TipoDeMeta.LIBRE -> {
+                    CampoNumero(
+                        valor = estado.ingreso,
+                        etiqueta = "Tu ingreso mensual",
+                        prefijo = "$",
+                        onCambio = onIngreso,
+                    )
+                    Text("Quieres que te quede libre", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(30, 40, 50, 60, 70, 80).forEach { p ->
+                            ChipElegible(
+                                elegido = estado.porcentajeLibre == p,
+                                onClick = { onPorcentajeLibre(p) },
+                                texto = "$p %",
+                            )
                         }
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 6.dp),
-                )
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 2.dp))
-
-            if (desglose.hayVariosProductos) {
-                ClaseProducto.entries.filter { desglose.tiene(it) }.forEach { clase ->
-                    Dato("Total en ${clase.plural.lowercase()}", desglose.totalDe(clase).comoPesos())
-                }
-            }
-
-            Dato("De todo eso, baja tu deuda", desglose.capital.comoPesos(), bueno = true)
-            Dato(
-                etiqueta = "Intereses y cargos",
-                valor = (desglose.interes + desglose.cargosFijos).comoPesos(),
-                alerta = desglose.fraccionQueNoAmortiza > 0.5,
-            )
-            Text(
-                text = "${(desglose.fraccionQueNoAmortiza * 100).toInt()} % de lo que giras " +
-                    "el próximo mes no baja tu deuda ni un peso.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-/** Sin ingreso no hay carga financiera que medir. */
-@Composable
-private fun CampoIngreso(actual: Double?, onIngreso: (Double?) -> Unit) {
-    var texto by remember { mutableStateOf(actual?.toLong()?.toString().orEmpty()) }
-
-    TarjetaBorde(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedTextField(
-                value = texto,
-                onValueChange = {
-                    texto = it.filter(Char::isDigit)
-                    onIngreso(texto.toDoubleOrNull())
-                },
-                label = { Text("Tu ingreso mensual") },
-                prefix = { Text("$") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                text = "Sirve para medir qué parte de tu ingreso se va en deuda.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun EntradaAnadir(estado: EstadoSimulador, onMonto: (Double) -> Unit, onCuotas: (Int) -> Unit) {
-    var texto by remember { mutableStateOf("") }
-
-    TarjetaBorde(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("¿Qué pasa si compro?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-
-            OutlinedTextField(
-                value = texto,
-                onValueChange = { texto = it.filter(Char::isDigit); onMonto(texto.toDoubleOrNull() ?: 0.0) },
-                label = { Text("Cuánto") },
-                prefix = { Text("$") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Text("A cuántas cuotas", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(1, 3, 6, 12, 24, 36).forEach { k ->
-                    FilterChip(
-                        selected = estado.cuotas == k,
-                        onClick = { onCuotas(k) },
-                        label = { Text(if (k == 1) "1 (sin interés)" else "$k") },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun EntradaAbonar(
-    estado: EstadoSimulador,
-    onMonto: (Double) -> Unit,
-    onEstrategia: (Estrategia) -> Unit,
-    onModo: (ModoAbono) -> Unit,
-) {
-    var texto by remember { mutableStateOf("") }
-
-    TarjetaBorde(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("¿Qué pasa si abono?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-
-            OutlinedTextField(
-                value = texto,
-                onValueChange = { texto = it.filter(Char::isDigit); onMonto(texto.toDoubleOrNull() ?: 0.0) },
-                label = { Text("Cuánto abonas de más") },
-                prefix = { Text("$") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Text("¿A cuál deuda va primero?", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Estrategia.entries.forEach { e ->
-                    FilterChip(
-                        selected = estado.estrategia == e,
-                        onClick = { onEstrategia(e) },
-                        label = { Text(e.etiqueta) },
-                    )
-                }
-            }
-            Text(
-                text = estado.estrategia.explicacion,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Text("Con el sobrante", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ModoAbono.entries.forEach { m ->
-                    FilterChip(
-                        selected = estado.modo == m,
-                        onClick = { onModo(m) },
-                        label = { Text(m.etiqueta) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-/**
- * "¿Y si todos los meses pago al menos $X?".
- *
- * Se parte de lo exigido este mes y se ofrecen saltos concretos por encima: la
- * pregunta útil no es "cuánto puedo pagar" en abstracto, sino qué gana uno por
- * poner doscientos mil más cada mes.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun EntradaSostener(estado: EstadoSimulador, onMonto: (Double) -> Unit) {
-    val exigido = estado.proyeccionBase?.pagoDelPrimerMes ?: 0.0
-    var texto by remember { mutableStateOf("") }
-
-    TarjetaBorde(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                "¿Y si pago fijo cada mes?",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                text = "El próximo mes te exigen ${exigido.comoPesos()}, y esa cifra irá " +
-                    "bajando sola. Si te comprometes a girar siempre al menos lo mismo, " +
-                    "la diferencia ataca capital y el plan se acorta.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            OutlinedTextField(
-                value = texto,
-                onValueChange = {
-                    texto = it.filter(Char::isDigit)
-                    onMonto(texto.toDoubleOrNull() ?: 0.0)
-                },
-                label = { Text("Cuánto pagas al mes, como mínimo") },
-                prefix = { Text("$") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            if (exigido > 0) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        "+100 mil" to 100_000.0,
-                        "+300 mil" to 300_000.0,
-                        "+500 mil" to 500_000.0,
-                        "+1 millón" to 1_000_000.0,
-                    ).forEach { (etiqueta, extra) ->
-                        val sugerido = redondearAMiles(exigido + extra)
-                        val comoTexto = sugerido.toLong().toString()
-                        FilterChip(
-                            selected = texto == comoTexto,
-                            onClick = { texto = comoTexto; onMonto(sugerido) },
-                            label = { Text(etiqueta) },
-                        )
                     }
                 }
             }
@@ -461,121 +327,125 @@ private fun EntradaSostener(estado: EstadoSimulador, onMonto: (Double) -> Unit) 
     }
 }
 
-/** Los montos sugeridos se muestran redondos: nadie se compromete a $1.163.102. */
-private fun redondearAMiles(valor: Double): Double =
-    kotlin.math.ceil(valor / 10_000.0) * 10_000.0
-
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Campo de número que solo acepta dígitos.
+ *
+ * Se resincroniza cuando el valor llega de afuera —un chip, un plan sugerido—
+ * pero no mientras se escribe, para no pelearse con el cursor.
+ */
 @Composable
-private fun EntradaRediferir(
-    estado: EstadoSimulador,
-    onObligacion: (Long) -> Unit,
-    onPlazo: (Int) -> Unit,
+private fun CampoNumero(
+    valor: Double?,
+    etiqueta: String,
+    onCambio: (Double?) -> Unit,
+    prefijo: String? = null,
+    sufijo: String? = null,
 ) {
-    TarjetaBorde(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("¿Qué pasa si redifiero?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-
-            Text("¿Cuál deuda?", style = MaterialTheme.typography.labelLarge)
-            estado.obligaciones.take(8).forEach { o ->
-                FilaObligacion(o, elegida = o.id == estado.obligacionElegida) { onObligacion(o.id) }
-            }
-
-            Text("Nuevo plazo", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(3, 6, 12, 24, 36, 48).forEach { k ->
-                    FilterChip(
-                        selected = estado.nuevoPlazo == k,
-                        onClick = { onPlazo(k) },
-                        label = { Text("$k") },
-                    )
-                }
-            }
-        }
+    var texto by remember { mutableStateOf(valor?.toLong()?.toString().orEmpty()) }
+    LaunchedEffect(valor) {
+        if (texto.toDoubleOrNull() != valor) texto = valor?.toLong()?.toString().orEmpty()
     }
-}
 
-@Composable
-private fun FilaObligacion(o: Obligacion, elegida: Boolean, onClick: () -> Unit) {
-    FilterChip(
-        selected = elegida,
-        onClick = onClick,
-        label = {
-            Text("${o.descripcion.take(18)} · ${o.cuotasRestantes} cuotas · ${o.saldoPendiente.comoPesos()}")
+    OutlinedTextField(
+        value = texto,
+        onValueChange = {
+            texto = it.filter(Char::isDigit).take(12)
+            onCambio(texto.toDoubleOrNull())
         },
+        label = { Text(etiqueta) },
+        prefix = prefijo?.let { { Text(it) } },
+        suffix = sufijo?.let { { Text(it) } },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.fillMaxWidth(),
     )
 }
 
 @Composable
-private fun Resultado(r: ResultadoSimulacion) {
+private fun Resultado(r: ResultadoPlan, estado: EstadoSimulador) {
     when (r) {
-        is ResultadoSimulacion.NoSePuede -> TarjetaBorde(
+        is ResultadoPlan.Imposible -> TarjetaBorde(
             modifier = Modifier.fillMaxWidth(),
             color = MaterialTheme.colorScheme.error,
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("No se puede", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(r.explicacion, style = MaterialTheme.typography.bodyMedium)
+                Text(r.motivo, style = MaterialTheme.typography.bodyMedium)
             }
         }
 
-        is ResultadoSimulacion.Ok -> Deltas(r.comparacion, r.notas)
+        is ResultadoPlan.Ok -> TuPlan(r.plan, estado)
     }
 }
 
+/** El plan pedido, dicho en cifras concretas y contra pagar solo lo exigido. */
 @Composable
-private fun Deltas(c: Comparacion, notas: List<String>) {
+private fun TuPlan(plan: PlanDePago, estado: EstadoSimulador) {
     TarjetaBorde(
         modifier = Modifier.fillMaxWidth(),
-        color = if (c.deltaInteres > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        color = MaterialTheme.colorScheme.primary,
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Contra tu plan actual", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Tu plan", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 
-            Delta("Intereses", c.deltaInteres)
-            Delta("Pago del próximo mes", c.deltaPrimerPago)
-            Delta("Total que desembolsas", c.deltaTotal)
-
-            val meses = c.deltaMeses
-            Dato(
-                etiqueta = "Fecha en que quedas libre",
-                valor = when {
-                    meses > 0 -> "$meses meses más tarde"
-                    meses < 0 -> "${-meses} meses antes"
-                    else -> "igual"
-                },
-                alerta = meses > 0,
-            )
-
-            if (c.picoSeMueve) {
-                val nuevo = c.picoEscenario
+            if (plan.esLoExigido) {
                 Text(
-                    text = "El mes más apretado se mueve al mes ${nuevo?.first ?: "?"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    text = "Pagando solo lo que te exijan ya lo cumples.",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+            } else {
+                Text(
+                    text = "Paga ${plan.cuotaFija.comoPesos()} al mes",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
 
-            if (notas.isNotEmpty()) {
-                HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                notas.forEach {
-                    Text("• $it", style = MaterialTheme.typography.bodySmall)
-                }
+            (plan.meta as? Meta.DejarLibre)?.let { meta ->
+                val libre = (meta.ingreso - plan.cuotaFija).coerceAtLeast(0.0)
+                Text(
+                    text = "Te quedan ${libre.comoPesos()} libres de tus ${meta.ingreso.comoPesos()}.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
+
+            AvisoExigeMas(plan)
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+            Dato(
+                etiqueta = "Quedas libre en",
+                valor = mesesComoTexto(plan.meses) +
+                    if (plan.mesesGanados > 0) " (${mesesComoTexto(plan.mesesGanados)} antes)" else "",
+                bueno = plan.mesesGanados > 0,
+            )
+            Dato("Intereses que pagas", plan.intereses.comoPesos())
+            if (plan.interesAhorrado > 0.5) {
+                Dato("Te ahorras", plan.interesAhorrado.comoPesos(), bueno = true)
+            }
+            Dato("Total que desembolsas", plan.totalAPagar.comoPesos())
+
+            if (!plan.esLoExigido && estado.ataque.isNotEmpty()) {
+                Text(
+                    text = "Lo que pases de lo exigido va primero a " +
+                        estado.ataque.joinToString(", ") { d ->
+                            if (d.producto.isBlank()) d.descripcion
+                            else "${d.descripcion} (${d.producto})"
+                        } + ".",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+            ResumenDeIntereses(plan.proyeccion)
         }
     }
-}
-
-@Composable
-private fun Delta(etiqueta: String, valor: Double) {
-    val signo = if (valor > 0) "+" else if (valor < 0) "−" else ""
-    Dato(
-        etiqueta = etiqueta,
-        valor = signo + kotlin.math.abs(valor).comoPesos(),
-        alerta = valor > 0,
-        bueno = valor < 0,
-    )
 }
 
 @Composable
@@ -600,63 +470,16 @@ private fun Dato(etiqueta: String, valor: String, alerta: Boolean = false, bueno
 }
 
 @Composable
-private fun CabeceraTabla() {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-        Celda("Mes", 0.5f, negrita = true)
-        Celda("Capital", 1.3f, negrita = true)
-        Celda("Interés", 1.2f, negrita = true)
-        Celda("Total", 1.3f, negrita = true)
-        Celda("Antes", 1.3f, negrita = true)
-    }
-}
-
-@Composable
-private fun FilaMes(mes: MesProyectado, base: MesProyectado?) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp)) {
-        Celda("${mes.numero}", 0.5f)
-        Celda(mes.capital.comoPesos(), 1.3f)
-        Celda(mes.interes.comoPesos(), 1.2f)
-        Celda(mes.pago.comoPesos(), 1.3f)
-        Celda(base?.pago?.comoPesos() ?: "—", 1.3f)
-    }
-}
-
-@Composable
-private fun androidx.compose.foundation.layout.RowScope.Celda(
-    texto: String,
-    peso: Float,
-    negrita: Boolean = false,
-) {
-    Text(
-        text = texto,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = if (negrita) FontWeight.Bold else FontWeight.Normal,
-        maxLines = 1,
-        modifier = Modifier.weight(peso),
-    )
-}
-
-@Composable
-private fun Encabezado(texto: String) {
-    Text(
-        text = texto,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(top = 8.dp),
-    )
-}
-
-@Composable
 private fun SinDeudas(exportar: @Composable () -> Unit) {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Todavía no hay deudas que simular", style = MaterialTheme.typography.titleMedium)
+        Text("Todavía no hay deudas para armar un plan", style = MaterialTheme.typography.titleMedium)
         Text(
-            text = "Importa un extracto con el botón + para ver qué pasa si compras, " +
-                "si abonas o si cambias las cuotas.",
+            text = "Importa un extracto con el botón + y aquí verás en cuánto sales, " +
+                "cuántos intereses pagas y cuánto girar para salir antes.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

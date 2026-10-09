@@ -97,6 +97,20 @@ object AmortizationEngine {
         if (efectivaAnual <= 0.0) 0.0 else (1.0 + efectivaAnual).pow(1.0 / 12.0) - 1.0
 
     /**
+     * La operación inversa: de mes vencido a efectiva anual.
+     *
+     *     EA = (1 + r_mensual)^12 − 1
+     *
+     * Hace falta porque el extracto de Nu solo publica la mensual —lo dice en el
+     * pie: "La tasa de tu extracto está expresada en Mes Vencido"— y la app
+     * muestra la E.A., que es la cifra con la que se comparan productos.
+     *
+     * @param mensual en tanto por uno (0.0216 para 2.16 %).
+     */
+    fun efectivaAnualDesdeMensual(mensual: Double): Double =
+        if (mensual <= 0.0) 0.0 else (1.0 + mensual).pow(12.0) - 1.0
+
+    /**
      * Cuota fija necesaria para saldar una deuda en un plazo dado.
      *
      *     P = B · r / (1 − (1+r)^−n)

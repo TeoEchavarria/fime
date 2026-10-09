@@ -362,4 +362,39 @@ class ConstructorPortafolioTest {
         assertEquals(0.0, p.deudaTotal, 0.01)
         assertTrue(!p.hayDeudas)
     }
+    @Test
+    fun `una compra atada a un extracto anterior ya termino de pagarse`() {
+        // El corte vigente lista todas las diferidas vivas. La que sigue atada al
+        // extracto 99 no fue refrescada por el 1: el banco ya no la imprime.
+        val vigente = compra(21, 600_000.0, cuotaActual = 2, cuotaTotal = 6)
+            .copy(statementId = 1)
+        val vieja = compra(22, 300_000.0, cuotaActual = 2, cuotaTotal = 3)
+            .copy(statementId = 99)
+
+        val p = ConstructorPortafolio.construir(
+            productos = listOf(visa),
+            movimientos = listOf(vigente, vieja),
+            extractos = listOf(extractoVisa().copy(id = 1)),
+            hoy = despuesDelCorte,
+        )
+
+        val ids = p.snapshot.obligaciones.filter { it.id > 0 }.map { it.id }
+        assertEquals(listOf(21L), ids)
+    }
+
+    @Test
+    fun `las cuotas nunca suman mas capital que la deuda del producto`() {
+        // Detalle desfasado: 6 cuotas de 100.000 (600.000) contra una deuda de 250.000.
+        val extracto = extractoVisa().copy(id = 1, pagoTotal = 250_000.0, saldoTotal = 250_000.0)
+        val p = ConstructorPortafolio.construir(
+            productos = listOf(visa),
+            movimientos = listOf(compra(31, 600_000.0, cuotaActual = 1, cuotaTotal = 6)),
+            extractos = listOf(extracto),
+            hoy = despuesDelCorte - 24L * 60 * 60 * 1000,
+        )
+
+        val capital = p.snapshot.obligaciones.sumOf { it.saldoPendiente }
+        assertTrue("El capital proyectado ($capital) no puede pasar de la deuda", capital <= 250_000.5)
+        assertTrue("Y se avisa", p.avisos.any { "detalle de cuotas" in it })
+    }
 }

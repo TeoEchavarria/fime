@@ -1,5 +1,7 @@
 package com.fime.domain
 
+import com.fime.data.db.entity.FuenteMovimiento
+import com.fime.data.db.entity.Movimiento
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -82,6 +84,38 @@ object Deduplicator {
             val signo = if (esEntrada) "e" else "s"
             "i$instrumentoId|d$dia|$signo|v$valorEnPesos"
         }
+    }
+
+    /** Dos SMS iguales dentro de esta ventana, hacia la misma contraparte, son uno solo. */
+    private const val VENTANA_REPETIDO_MS = 10L * 60 * 1000
+
+    /**
+     * ¿Este SMS es un movimiento nuevo o el aviso de uno que ya se guardó?
+     *
+     * [equivalentes] son los ya guardados del mismo producto con el mismo día,
+     * signo y valor. Que haya uno no basta para descartar el SMS: dos
+     * transferencias de $11.000 a cuentas distintas el mismo día son dos.
+     *
+     *  - El mismo texto otra vez es siempre un repetido (reprocesar la bandeja).
+     *  - El mismo destino a los pocos minutos también: el banco a veces avisa dos veces.
+     *  - Lo que el extracto o lo anotado a mano ya registró no vuelve a entrar por
+     *    SMS. Se compara contra los SMS guardados: si ya hay tantos o más
+     *    registros de otra fuente que SMS, el aviso corresponde a uno de ellos.
+     */
+    fun admiteSms(nuevo: Movimiento, equivalentes: List<Movimiento>): Boolean {
+        if (equivalentes.isEmpty()) return true
+
+        val cuerpo = nuevo.rawSms
+        if (cuerpo != null && equivalentes.any { it.rawSms == cuerpo }) return false
+
+        val porSms = equivalentes.filter { it.fuente == FuenteMovimiento.SMS }
+        val repetido = porSms.any {
+            it.contraparte.equals(nuevo.contraparte, ignoreCase = true) &&
+                kotlin.math.abs(it.fechaHora - nuevo.fechaHora) < VENTANA_REPETIDO_MS
+        }
+        if (repetido) return false
+
+        return porSms.size > equivalentes.size - porSms.size
     }
 
     fun tieneReferencia(numeroAutorizacion: String?): Boolean =

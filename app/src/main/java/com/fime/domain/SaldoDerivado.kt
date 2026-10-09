@@ -85,7 +85,13 @@ object CalculadoraSaldo {
             return sinAncla(movimientos, "Sin extracto: no hay saldo certificado del que partir")
         }
 
-        val posteriores = movimientos.filter { it.fechaHora > ancla.periodoFin }
+        // El saldo del extracto es el de la **noche** del último día: el banco
+        // incluye todo lo de ese día, pero `periodoFin` lo guarda a las 00:00. Un
+        // SMS del 30 de septiembre llega con su hora (16:53) y quedaba "posterior"
+        // al corte aunque el saldo certificado ya lo contiene: el 30-sep de 2026
+        // sumó $68.737 de más a la cuenta *7462 por contarlos dos veces.
+        val inicioDelDiaSiguiente = ancla.periodoFin.siguienteDia()
+        val posteriores = movimientos.filter { it.fechaHora >= inicioDelDiaSiguiente }
         val entradas = posteriores.filter { it.tipo.signo > 0 }.sumOf { it.valor }
         val salidas = posteriores.filter { it.tipo.signo < 0 }.sumOf { it.valor }
 
@@ -104,9 +110,19 @@ object CalculadoraSaldo {
             confianza = confianza(ancla.periodoFin, posteriores, hoy),
             fechaReferencia = posteriores.maxOfOrNull { it.fechaHora } ?: ancla.periodoFin,
             terminos = terminos,
-            advertencias = advertenciasContinuidad(ancla.periodoFin, posteriores),
+            advertencias = advertenciasContinuidad(inicioDelDiaSiguiente, posteriores),
         )
     }
+
+    /** El inicio del día calendario que sigue a [this]. */
+    private fun Long.siguienteDia(): Long =
+        java.time.Instant.ofEpochMilli(this)
+            .atZone(java.time.ZoneId.systemDefault())
+            .toLocalDate()
+            .plusDays(1)
+            .atStartOfDay(java.time.ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
 
     /**
      * Tarjeta: lo facturado en el corte, más lo comprado que aún no entra a

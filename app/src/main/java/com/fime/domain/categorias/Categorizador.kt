@@ -6,6 +6,21 @@ import com.fime.data.db.entity.Movimiento
 import com.fime.data.db.entity.ReglaCategoria
 import com.fime.data.db.entity.TipoInstrumento
 
+/** Quién decidió la categoría de un movimiento. */
+enum class OrigenCategoria {
+    /** El usuario la fijó en ese movimiento concreto: es definitiva. */
+    MANUAL,
+
+    /** Una regla que el usuario guardó para ese comercio. */
+    REGLA,
+
+    /** El clasificador por nombre de comercio. */
+    AUTOMATICA,
+
+    /** Nadie sabe: cae en `Varios` por defecto. */
+    SIN_CLASIFICAR,
+}
+
 /**
  * Decide en qué categoría cae cada peso de deuda.
  *
@@ -40,6 +55,16 @@ class Categorizador(
             ?: porComercio[ReglaCategoria.normalizar(movimiento.contraparte)]?.let(::vigente)
             ?: ClasificadorComercio.clasificar(movimiento.contraparte)?.let(::vigente)
             ?: Categoria.VARIOS
+
+    /** De dónde salió la categoría de [movimiento], para saber qué falta por confirmar. */
+    fun origen(movimiento: Movimiento): OrigenCategoria = when {
+        movimiento.categoriaId?.let(::vigente) != null -> OrigenCategoria.MANUAL
+        porComercio[ReglaCategoria.normalizar(movimiento.contraparte)]?.let(::vigente) != null ->
+            OrigenCategoria.REGLA
+        ClasificadorComercio.clasificar(movimiento.contraparte)?.let(::vigente) != null ->
+            OrigenCategoria.AUTOMATICA
+        else -> OrigenCategoria.SIN_CLASIFICAR
+    }
 
     /**
      * La categoría de un producto entero.
