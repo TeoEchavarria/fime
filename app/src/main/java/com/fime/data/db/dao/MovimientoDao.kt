@@ -46,6 +46,13 @@ interface MovimientoDao {
     @Query("SELECT * FROM movimiento ORDER BY fechaHora DESC")
     fun observarTodos(): Flow<List<Movimiento>>
 
+    /** Lo mismo que [observarTodos], de una vez: para armar un resumen puntual. */
+    @Query("SELECT * FROM movimiento ORDER BY fechaHora DESC")
+    suspend fun todos(): List<Movimiento>
+
+    @Query("SELECT * FROM movimiento WHERE id = :id")
+    suspend fun porId(id: Long): Movimiento?
+
     @Query(
         """
         SELECT * FROM movimiento
@@ -145,6 +152,20 @@ interface MovimientoDao {
      */
     @Query("UPDATE movimiento SET categoriaId = :categoriaId WHERE id = :id")
     suspend fun asignarCategoria(id: Long, categoriaId: Long)
+
+    /** Anota dónde se hizo un movimiento ya guardado. */
+    @Query(
+        """
+        UPDATE movimiento
+        SET latitud = :latitud, longitud = :longitud, precisionMetros = :precisionMetros
+        WHERE id = :id
+        """
+    )
+    suspend fun guardarUbicacion(id: Long, latitud: Double, longitud: Double, precisionMetros: Double)
+
+    /** Olvida todas las ubicaciones guardadas. Los movimientos quedan intactos. */
+    @Query("UPDATE movimiento SET latitud = NULL, longitud = NULL, precisionMetros = NULL")
+    suspend fun borrarUbicaciones()
 
     @Delete
     suspend fun eliminar(movimiento: Movimiento)

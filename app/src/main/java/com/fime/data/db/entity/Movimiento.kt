@@ -156,4 +156,25 @@ data class Movimiento(
 
     /** true cuando el movimiento fue confirmado contra un extracto. */
     val conciliado: Boolean = false,
-)
+
+    // --- Dónde se hizo (opcional, solo en lo que se registra desde ahora) ---
+
+    /**
+     * Latitud y longitud del teléfono al registrar el movimiento. Sirven para
+     * sugerir la categoría por lugar: lo que se paga en un mismo sitio suele ser lo
+     * mismo. Null en lo importado de extractos —no se puede saber dónde se hizo— y
+     * cuando el usuario no activó la ubicación. Nunca sale del teléfono ni va al
+     * Excel exportado.
+     */
+    val latitud: Double? = null,
+    val longitud: Double? = null,
+
+    /**
+     * Radio de incertidumbre del fix, en metros: «estoy a menos de esto de aquí».
+     * Importa tanto como el punto, porque dos fixes de 5 m se pueden comparar a
+     * 15 m y dos de 60 m no.
+     */
+    val precisionMetros: Double? = null,
+) {
+    val tieneUbicacion: Boolean get() = latitud != null && longitud != null
+}

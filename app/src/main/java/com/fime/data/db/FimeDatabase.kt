@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.fime.data.db.dao.BolsilloDao
 import com.fime.data.db.dao.CategoriaDao
 import com.fime.data.db.dao.InstrumentoDao
 import com.fime.data.db.dao.MovimientoDao
@@ -13,6 +14,7 @@ import com.fime.data.db.dao.PaymentScenarioDao
 import com.fime.data.db.dao.ReglaConceptoDao
 import com.fime.data.db.dao.SmsNoReconocidoDao
 import com.fime.data.db.dao.StatementDao
+import com.fime.data.db.entity.Bolsillo
 import com.fime.data.db.entity.Categoria
 import com.fime.data.db.entity.Instrumento
 import com.fime.data.db.entity.Movimiento
@@ -35,8 +37,9 @@ import com.fime.data.db.entity.Statement
         ReglaConcepto::class,
         Categoria::class,
         ReglaCategoria::class,
+        Bolsillo::class,
     ],
-    version = 8,
+    version = 12,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -49,6 +52,7 @@ abstract class FimeDatabase : RoomDatabase() {
     abstract fun smsNoReconocidoDao(): SmsNoReconocidoDao
     abstract fun reglaConceptoDao(): ReglaConceptoDao
     abstract fun categoriaDao(): CategoriaDao
+    abstract fun bolsilloDao(): BolsilloDao
 
     companion object {
         private const val NOMBRE_DB = "fime.db"
@@ -75,6 +79,10 @@ abstract class FimeDatabase : RoomDatabase() {
                     MIGRACION_5_6,
                     MIGRACION_6_7,
                     MIGRACION_7_8,
+                    MIGRACION_8_9,
+                    MIGRACION_9_10,
+                    MIGRACION_10_11,
+                    MIGRACION_11_12,
                 )
                 // En una instalación nueva no corre ninguna migración, así que
                 // las categorías base tienen que sembrarse también aquí: sin

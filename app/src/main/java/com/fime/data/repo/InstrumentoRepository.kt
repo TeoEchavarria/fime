@@ -104,12 +104,28 @@ class InstrumentoRepository(
     }
 
     /**
-     * La cuenta donde se reflejan los pagos: la predeterminada si existe, y si
-     * no, la primera cuenta registrada.
+     * La cuenta a la que se imputa lo que no dice a cuál pertenece.
+     *
+     * Los SMS de nómina no traen número —"en tu cuenta de Ahorros"— y hay que
+     * decidir dónde van. El orden es: la predeterminada, la del mismo banco que
+     * mandó el aviso, y solo entonces la primera que haya.
+     *
+     * El paso del emisor no es un adorno. Sin él, "la primera cuenta" sale de un
+     * `ORDER BY alias`, y en cuanto entró la Cuenta Nu *1033 pasó a ordenarse
+     * antes que la Cuenta *7462: la nómina de $3.094.561 de Bancolombia terminó
+     * abonada en la cuenta de Nu, y la de Bancolombia quedó $3 millones corta.
+     *
+     * @param emisor el banco que reporta el movimiento. Ver [com.fime.sms.SmsParser.EMISOR].
      */
-    suspend fun cuentaPrincipal(): Instrumento? =
-        dao.predeterminada()?.takeIf { it.tipo == TipoInstrumento.CUENTA }
-            ?: dao.observarPorTipo(TipoInstrumento.CUENTA).first().firstOrNull()
+    suspend fun cuentaPrincipal(emisor: String? = null): Instrumento? {
+        dao.predeterminada()?.takeIf { it.tipo == TipoInstrumento.CUENTA }?.let { return it }
+
+        val cuentas = dao.observarPorTipo(TipoInstrumento.CUENTA).first()
+        if (emisor != null) {
+            cuentas.firstOrNull { it.emisor.equals(emisor, ignoreCase = true) }?.let { return it }
+        }
+        return cuentas.firstOrNull()
+    }
 
     suspend fun insertar(instrumento: Instrumento): Long = dao.insertar(instrumento)
 

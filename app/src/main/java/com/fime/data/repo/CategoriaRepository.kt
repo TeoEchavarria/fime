@@ -75,6 +75,19 @@ class CategoriaRepository(
     }
 
     /**
+     * Da por buenas las categorías que la app ya había puesto sola.
+     *
+     * Es «confirmar»: no cambia a dónde va cada gasto, solo lo vuelve definitivo
+     * (queda marcado como decidido por el usuario) para que deje de figurar como
+     * pendiente y no lo mueva después una regla o un cambio del clasificador.
+     */
+    suspend fun confirmar(categoriaPorMovimiento: Map<Long, Long>) {
+        categoriaPorMovimiento.forEach { (movimientoId, categoriaId) ->
+            movimientos.asignarCategoria(movimientoId, categoriaId)
+        }
+    }
+
+    /**
      * Cambia solo esta compra, sin tocar el resto del comercio.
      *
      * Hace falta para la excepción: casi todo lo de una gasolinera es Transporte,

@@ -15,6 +15,13 @@ interface CategoriaDao {
     @Query("SELECT * FROM categoria ORDER BY orden, nombre")
     fun observarTodas(): Flow<List<Categoria>>
 
+    /** Lectura de una vez, para quien arma un resumen y no necesita seguir cambios. */
+    @Query("SELECT * FROM categoria ORDER BY orden, nombre")
+    suspend fun todas(): List<Categoria>
+
+    @Query("SELECT * FROM regla_categoria")
+    suspend fun reglas(): List<ReglaCategoria>
+
     @Query("SELECT COALESCE(MAX(orden), -1) FROM categoria")
     suspend fun ultimoOrden(): Int
 

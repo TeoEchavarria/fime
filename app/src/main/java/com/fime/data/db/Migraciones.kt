@@ -120,6 +120,59 @@ val MIGRACION_7_8 = object : Migration(7, 8) {
 }
 
 /**
+ * v8 -> v9: bolsillos (topes de gasto por periodo).
+ *
+ * `bolsilloId` entra como columna suelta en `categoria`, sin clave foránea, por
+ * la misma razón que `categoriaId` en `movimiento`: no recrear tablas donde
+ * vive el histórico. Todas las categorías arrancan sin bolsillo.
+ */
+val MIGRACION_8_9 = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS bolsillo (
+                id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                nombre TEXT NOT NULL,
+                tope REAL NOT NULL,
+                periodicidad TEXT NOT NULL,
+                diaInicio INTEGER NOT NULL,
+                colorIndex INTEGER NOT NULL,
+                orden INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_bolsillo_nombre ON bolsillo(nombre)")
+        db.execSQL("ALTER TABLE categoria ADD COLUMN bolsilloId INTEGER")
+    }
+}
+
+/** v9 -> v10: el usuario elige qué bolsillos se ven en el reloj. */
+val MIGRACION_9_10 = object : Migration(9, 10) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // Los que ya existen se siguen viendo en el reloj, como hasta ahora.
+        db.execSQL("ALTER TABLE bolsillo ADD COLUMN mostrarEnReloj INTEGER NOT NULL DEFAULT 1")
+    }
+}
+
+/** v10 -> v11: qué bolsillos salen en el tile del reloj, y su emoji. */
+val MIGRACION_10_11 = object : Migration(10, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE bolsillo ADD COLUMN mostrarEnTile INTEGER NOT NULL DEFAULT 0")
+        // Vacío: los que ya existen usan el emoji que sugiere su nombre (Bolsillo.emojiVisible).
+        db.execSQL("ALTER TABLE bolsillo ADD COLUMN emoji TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+/** v11 -> v12: dónde se hizo cada movimiento (latitud, longitud y precisión del fix). */
+val MIGRACION_11_12 = object : Migration(11, 12) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE movimiento ADD COLUMN latitud REAL")
+        db.execSQL("ALTER TABLE movimiento ADD COLUMN longitud REAL")
+        db.execSQL("ALTER TABLE movimiento ADD COLUMN precisionMetros REAL")
+    }
+}
+
+/**
  * Inserta las cuatro categorías base con ids fijos.
  *
  * Corre en la migración y también al crear la base desde cero: sin ellas, una

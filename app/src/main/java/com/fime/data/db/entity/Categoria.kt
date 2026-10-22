@@ -38,6 +38,14 @@ data class Categoria(
      * aparecería en ninguna parte del reparto.
      */
     val esBase: Boolean = false,
+
+    /**
+     * El [Bolsillo] cuyo tope consume esta categoría, o null si no cuenta para
+     * ninguno. Sin clave foránea, igual que `Movimiento.categoriaId`: la
+     * integridad la mantiene `BolsilloRepository`, que suelta las categorías
+     * antes de borrar el bolsillo.
+     */
+    val bolsilloId: Long? = null,
 ) {
     companion object {
         const val PERSONAL = 1L
