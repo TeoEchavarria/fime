@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +33,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,13 +50,18 @@ import com.fime.data.db.entity.Movimiento
 import com.fime.data.db.entity.tieneNumero
 import com.fime.data.db.entity.TipoMovimiento
 import com.fime.domain.Confianza
+import com.fime.domain.simulador.ClaseProducto
 import com.fime.domain.simulador.Portafolio
+import com.fime.ui.ChipElegible
 import com.fime.ui.TarjetaBorde
 import com.fime.ui.categorias.ObjetoACategorizar
 import com.fime.ui.colorDe
 import com.fime.ui.colorDeInstrumento
 import com.fime.ui.comoPesos
+import com.fime.ui.comoPesosCorto
+import com.fime.ui.mesesComoTexto
 import com.fime.ui.pagos.RegistrarPagoSheet
+import com.fime.ui.simulador.ResumenDeIntereses
 import com.fime.ui.theme.BordeNeutro
 import java.time.Instant
 import java.time.ZoneId
@@ -77,6 +85,15 @@ fun CuentasScreen(
     onGestionarCategorias: () -> Unit = {},
     onRegistrarPago: (destino: Instrumento, valor: Double, origen: Instrumento?) -> Unit =
         { _, _, _ -> },
+    /** Mete o saca un producto de la cuenta del plazo en la vista global. */
+    onAlternarEnPlazo: (instrumentoId: Long) -> Unit = {},
+    /** Cuenta para el plazo solo esos productos. */
+    onContarSoloEnPlazo: (ids: Set<Long>) -> Unit = {},
+    /**
+     * Lo que va al final de todo: el resumen de bolsillos, plegado. Arriba
+     * empujaba hacia abajo lo que se abre la app a mirar, que es la deuda.
+     */
+    pie: @Composable () -> Unit = {},
 ) {
     // Los movimientos arrancan ocultos: el dato que importa al abrir la app es
     // cuánto se debe, no el detalle de cada compra.
@@ -132,8 +149,12 @@ fun CuentasScreen(
                 onAbrirDetalle = onAbrirDetalle,
                 onPagar = { pagando = it },
                 onGestionarCategorias = onGestionarCategorias,
+                onAlternarEnPlazo = onAlternarEnPlazo,
+                onContarSoloEnPlazo = onContarSoloEnPlazo,
             )
         }
+
+        item(key = "pie") { pie() }
     }
 
     // El pago del mes: cuánto (mínimo/cuota u otro monto) y de qué cuenta sale.
@@ -247,8 +268,20 @@ private fun LazyListScope.vistaGlobal(
     onAbrirDetalle: (InstrumentoConSaldo) -> Unit,
     onPagar: (InstrumentoConSaldo) -> Unit,
     onGestionarCategorias: () -> Unit,
+    onAlternarEnPlazo: (Long) -> Unit,
+    onContarSoloEnPlazo: (Set<Long>) -> Unit,
 ) {
     item { ResumenGeneral(estado.resumen) }
+
+    if (estado.resumen.hayDeudas) {
+        item {
+            PlazoPorDeudas(
+                estado = estado,
+                onAlternar = onAlternarEnPlazo,
+                onContarSolo = onContarSoloEnPlazo,
+            )
+        }
+    }
 
     item {
         TarjetaDistribucion(
@@ -335,14 +368,14 @@ private fun EstadoCuentas.colorDe(instrumentoId: Long) =
         ?: colorDeInstrumento(instrumentoId)
 
 /**
- * El panel principal: todo lo que se debe, en cuánto tiempo se sale de ello y
- * cuánto cuesta en intereses.
+ * El panel principal: todo lo que se debe, separado por tipo de producto.
  *
- * Cada escenario dice **bajo qué supuesto vale y con qué monto**. Antes había un
- * solo "pagas al mes / quedas libre en" cuyo monto era el mínimo de este corte
- * pero cuyo plazo era el de sostener ese monto fijo: dos cosas distintas en una
- * línea. Y el monto no descontaba lo ya abonado, así que una tarjeta pagada
- * seguía pidiendo su cuota entera.
+ * El total solo no sirve: un crédito de veinte millones tapa los seis que van en
+ * tarjetas, y son las tarjetas las que se mueven mes a mes. Por eso, debajo del
+ * total va cuánto es de tarjetas y cuánto de créditos.
+ *
+ * El plazo y los intereses van aparte, en [PlazoPorDeudas], porque dependen de
+ * qué deudas se cuenten.
  */
 @Composable
 private fun ResumenGeneral(resumen: Portafolio) {
@@ -371,6 +404,16 @@ private fun ResumenGeneral(resumen: Portafolio) {
                 return@Column
             }
 
+            ClaseProducto.entries
+                .filter { resumen.desglose.tiene(it) }
+                .forEach { clase ->
+                    Dato(
+                        etiqueta = "En ${clase.plural.lowercase()}",
+                        valor = resumen.deudaEn(clase).comoPesos(),
+                        destacado = true,
+                    )
+                }
+
             HorizontalDivider(Modifier.padding(vertical = 10.dp))
 
             // Lo pendiente del corte vigente, no la cuota íntegra del extracto:
@@ -379,14 +422,9 @@ private fun ResumenGeneral(resumen: Portafolio) {
                 Dato(
                     etiqueta = "Te falta de este corte",
                     valor = resumen.faltaDeEsteCorte.comoPesos(),
-                    destacado = true,
                 )
             } else {
-                Dato(
-                    etiqueta = "De este corte",
-                    valor = "ya está al día",
-                    destacado = true,
-                )
+                Dato(etiqueta = "De este corte", valor = "ya está al día")
             }
 
             Dato(
@@ -394,35 +432,6 @@ private fun ResumenGeneral(resumen: Portafolio) {
                 valor = resumen.pagoDelProximoMes.comoPesos(),
                 nota = "cuotas de tus compras, intereses, seguros y manejo",
             )
-
-            Escenario("Si pagas cada mes lo que te exijan")
-            Dato("Quedas libre en", tiempo(resumen.mesesPagandoLoExigido))
-            Dato("Intereses que faltan", resumen.base.interesTotalRemanente.comoPesos())
-            Dato("Terminarás pagando", resumen.totalPagandoLoExigido.comoPesos())
-
-            if (resumen.mesesGanados > 0) {
-                Escenario("Si sostienes ${resumen.pagoDelProximoMes.comoPesos()} cada mes")
-                Dato("Quedas libre en", tiempo(resumen.mesesSosteniendo))
-                Dato(
-                    etiqueta = "Intereses que faltan",
-                    valor = resumen.sosteniendo.interesTotalRemanente.comoPesos(),
-                )
-                Dato(
-                    etiqueta = "Terminarás pagando",
-                    valor = resumen.totalSosteniendo.comoPesos(),
-                    destacado = true,
-                )
-                Text(
-                    text = "Lo que te exigen baja solo cuando tus compras se acaban. " +
-                        "Seguir girando la misma cifra te adelanta " +
-                        tiempo(resumen.mesesGanados) + " y te ahorra " +
-                        resumen.interesAhorrado.comoPesos() + " de intereses.",
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 10.dp))
 
             Dato("Intereses ya pagados", resumen.interesesPagados.comoPesos())
 
@@ -440,6 +449,116 @@ private fun ResumenGeneral(resumen: Portafolio) {
     }
 }
 
+/**
+ * En cuánto se sale de **las deudas que el usuario elija**.
+ *
+ * Con todo junto, el plazo es el del crédito —diez años— y no dice nada de las
+ * tarjetas, que se pagan en tres. Cada producto es un chip: se apagan los que no
+ * se quieren contar y el plazo, los intereses y el resumen se recalculan con el
+ * mismo motor que el total.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlazoPorDeudas(
+    estado: EstadoCuentas,
+    onAlternar: (Long) -> Unit,
+    onContarSolo: (Set<Long>) -> Unit,
+) {
+    val resumen = estado.resumen
+    val seleccion = estado.seleccion
+    val saldoDe = resumen.desglose.lineas.associate { it.instrumentoId to it.saldo }
+    val porClase = resumen.productos.groupBy { it.clase }
+
+    TarjetaBorde(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "¿En cuánto sales de…?",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "Toca una deuda para sacarla o meterla en la cuenta.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 6.dp),
+            ) {
+                resumen.productos.forEach { producto ->
+                    val id = producto.instrumentoId
+                    ChipElegible(
+                        elegido = id !in estado.excluidosDelPlazo,
+                        onClick = { onAlternar(id) },
+                        texto = producto.nombre + " · " + (saldoDe[id] ?: 0.0).comoPesosCorto(),
+                        color = estado.colorDe(id),
+                        punto = estado.colorDe(id),
+                    )
+                }
+            }
+
+            // Atajos para las dos preguntas que más se hacen. Solo tienen
+            // sentido si hay de las dos clases.
+            if (porClase.size > 1) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    porClase.forEach { (clase, productos) ->
+                        TextButton(
+                            onClick = { onContarSolo(productos.map { it.instrumentoId }.toSet()) },
+                        ) { Text("Solo ${clase.plural.lowercase()}") }
+                    }
+                    TextButton(
+                        onClick = {
+                            onContarSolo(resumen.productos.map { it.instrumentoId }.toSet())
+                        },
+                    ) { Text("Todas") }
+                }
+            }
+
+            if (!seleccion.hayDeudas) {
+                Text(
+                    text = "Elige al menos una deuda.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                return@Column
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+            Dato("Debes en estas", seleccion.deudaTotal.comoPesos(), destacado = true)
+
+            Escenario("Si pagas cada mes lo que te exijan")
+            Dato("Quedas libre en", mesesComoTexto(seleccion.mesesPagandoLoExigido))
+            Dato("Intereses que faltan", seleccion.base.interesTotalRemanente.comoPesos())
+
+            if (seleccion.mesesGanados > 0) {
+                Escenario("Si sostienes ${seleccion.pagoDelProximoMes.comoPesos()} cada mes")
+                Dato("Quedas libre en", mesesComoTexto(seleccion.mesesSosteniendo))
+                Dato(
+                    etiqueta = "Intereses que faltan",
+                    valor = seleccion.sosteniendo.interesTotalRemanente.comoPesos(),
+                )
+                Text(
+                    text = "Lo que te exigen baja solo cuando tus compras se acaban. " +
+                        "Seguir girando la misma cifra te adelanta " +
+                        mesesComoTexto(seleccion.mesesGanados) + " y te ahorra " +
+                        seleccion.interesAhorrado.comoPesos() + " de intereses.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+            ResumenDeIntereses(seleccion.base)
+        }
+    }
+}
+
 /** Encabeza un escenario, para que ningún dato quede sin decir bajo qué supuesto vale. */
 @Composable
 private fun Escenario(titulo: String) {
@@ -450,18 +569,6 @@ private fun Escenario(titulo: String) {
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
     )
-}
-
-private fun tiempo(meses: Int): String {
-    val anios = meses / 12
-    val sueltos = meses % 12
-    return when {
-        meses <= 0 -> "—"
-        anios == 0 -> if (sueltos == 1) "1 mes" else "$sueltos meses"
-        sueltos == 0 -> if (anios == 1) "1 año" else "$anios años"
-        anios == 1 -> "1 año y $sueltos meses"
-        else -> "$anios años y $sueltos meses"
-    }
 }
 
 @Composable

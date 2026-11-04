@@ -77,9 +77,18 @@ fun SelectorCategoriaSheet(
     onCerrar: () -> Unit,
     onElegir: (categoriaId: Long, recordarComercio: Boolean) -> Unit,
     onCrearCategoria: (nombre: String, colorIndex: Int) -> Unit,
+    /**
+     * Si «recordarlo para todo el comercio» arranca marcada. En las compras sí; en
+     * las transferencias no, porque el mismo destino (un Nequi) puede ser el bus o
+     * el almuerzo.
+     */
+    recordarPorDefecto: Boolean = true,
+    /** Una categoría que se propone, y por qué: sale resaltada arriba de las demás. */
+    sugerida: Long? = null,
+    motivoSugerencia: String? = null,
 ) {
     val estado = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var recordar by remember { mutableStateOf(true) }
+    var recordar by remember { mutableStateOf(recordarPorDefecto) }
     var creando by remember { mutableStateOf(false) }
 
     ModalBottomSheet(onDismissRequest = onCerrar, sheetState = estado) {
@@ -103,10 +112,13 @@ fun SelectorCategoriaSheet(
                 modifier = Modifier.padding(bottom = 8.dp),
             )
 
-            categorias.forEach { categoria ->
+            // La sugerida va primero para aceptarla con un toque.
+            val ordenadas = categorias.sortedByDescending { it.id == sugerida }
+            ordenadas.forEach { categoria ->
                 FilaCategoria(
                     categoria = categoria,
                     seleccionada = categoria.id == objeto.categoriaActual,
+                    nota = if (categoria.id == sugerida) "💡 ${motivoSugerencia ?: "Sugerida"}" else null,
                     onClick = {
                         onElegir(categoria.id, recordar && objeto is ObjetoACategorizar.Compra)
                         onCerrar()
@@ -153,6 +165,7 @@ private fun FilaCategoria(
     categoria: Categoria,
     seleccionada: Boolean,
     onClick: () -> Unit,
+    nota: String? = null,
 ) {
     TarjetaBorde(
         modifier = Modifier.fillMaxWidth(),
@@ -171,11 +184,16 @@ private fun FilaCategoria(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             PuntoDeCategoria(colorDeCategoria(categoria), tamano = 10)
-            Text(
-                text = categoria.nombre,
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.weight(1f),
-            )
+            Column(Modifier.weight(1f)) {
+                Text(text = categoria.nombre, style = MaterialTheme.typography.bodyLarge)
+                if (nota != null) {
+                    Text(
+                        text = nota,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             if (seleccionada) {
                 Icon(
                     Icons.Filled.Check,

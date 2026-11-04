@@ -19,6 +19,7 @@ import com.fime.data.repo.InstrumentoRepository
 import com.fime.data.repo.MovimientoRepository
 import com.fime.data.repo.StatementRepository
 import com.fime.di.AppContainer
+import com.fime.reloj.ServicioReloj
 import com.fime.domain.CalculadoraSaldo
 import com.fime.domain.PagoConOrigen
 import com.fime.domain.SaldoDerivado
@@ -151,7 +152,17 @@ data class EstadoCuentas(
      * que no pasaron por el modelo de deuda.
      */
     val categorizador: Categorizador = Categorizador(),
+    /**
+     * Productos que el usuario sacó de la cuenta del plazo. Se guarda lo excluido
+     * y no lo elegido para que un producto nuevo entre contado por defecto.
+     */
+    val excluidosDelPlazo: Set<Long> = emptySet(),
 ) {
+    /** El portafolio con solo las deudas elegidas: de él salen plazo e intereses. */
+    val seleccion: Portafolio by lazy {
+        resumen.soloDe(resumen.productos.map { it.instrumentoId }.toSet() - excluidosDelPlazo)
+    }
+
     val instrumentos: List<InstrumentoConSaldo> get() = tarjetas + creditos + cuentas
 
     fun categoria(id: Long): Categoria? = categorias.firstOrNull { it.id == id }
@@ -184,10 +195,15 @@ class CuentasViewModel(
     private val statementsRepo: StatementRepository,
     private val categoriasRepo: CategoriaRepository,
     private val noReconocidosDao: SmsNoReconocidoDao,
+    /** Para avisar al reloj de lo que se anota a mano. Opcional: sin él no se avisa. */
+    private val reloj: ServicioReloj? = null,
+    /** Dónde está el usuario ahora, para anotar dónde se hizo lo que registra a mano. */
+    private val ubicar: (suspend () -> com.fime.ubicacion.Ubicacion?)? = null,
 ) : ViewModel() {
 
     private val vista = MutableStateFlow(Vista.MES)
     private val desplazamiento = MutableStateFlow(0)
+    private val excluidosDelPlazo = MutableStateFlow<Set<Long>>(emptySet())
 
     /** Resultado de releer los SMS, para mostrarlo y descartarlo. */
     private val _mensaje = MutableStateFlow<String?>(null)
@@ -346,7 +362,8 @@ class CuentasViewModel(
         base,
         vista,
         desplazamiento,
-    ) { datos, vistaActual, offset ->
+        excluidosDelPlazo,
+    ) { datos, vistaActual, offset, excluidos ->
         val mes = CalendarioMensual.mes(
             portafolio = datos.resumen,
             desplazamiento = offset,
@@ -378,6 +395,7 @@ class CuentasViewModel(
             movimientoPorId = datos.movimientos.associateBy { it.id },
             categorias = datos.categorias,
             categorizador = datos.categorizador,
+            excluidosDelPlazo = excluidos,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -400,6 +418,21 @@ class CuentasViewModel(
 
     fun volverAlMesActual() {
         desplazamiento.value = 0
+    }
+
+    /** Mete o saca un producto de la cuenta del plazo en la vista global. */
+    fun alternarEnPlazo(instrumentoId: Long) {
+        val actual = excluidosDelPlazo.value
+        excluidosDelPlazo.value =
+            if (instrumentoId in actual) actual - instrumentoId else actual + instrumentoId
+    }
+
+    /** Cuenta para el plazo solo los productos de [ids]; el resto queda fuera. */
+    fun contarSoloEnPlazo(ids: Set<Long>) {
+        excluidosDelPlazo.value = estado.value.resumen.productos
+            .map { it.instrumentoId }
+            .filterNot { it in ids }
+            .toSet()
     }
 
     /**
@@ -500,7 +533,7 @@ class CuentasViewModel(
     ) {
         viewModelScope.launch {
             val ahora = System.currentTimeMillis()
-            movimientosRepo.registrar(
+            val id = movimientosRepo.registrar(
                 Movimiento(
                     instrumentoId = instrumentoId,
                     tipo = tipo,
@@ -511,6 +544,24 @@ class CuentasViewModel(
                     fuente = FuenteMovimiento.MANUAL,
                 )
             )
+            // Dónde se hizo: el usuario está en el sitio, así que el fix es bueno. Se
+            // anota después de guardar para no demorar ni arriesgar el registro.
+            if (id != null && ubicar != null) {
+                withContext(Dispatchers.IO) {
+                    runCatching { ubicar?.invoke() }.getOrNull()?.let { lugar ->
+                        runCatching { movimientosRepo.guardarUbicacion(id, lugar) }
+                    }
+                }
+            }
+
+            // El reloj también se entera de lo que se anota a mano: es un
+            // movimiento que Fime registra y cuenta contra un bolsillo.
+            if (id != null && reloj != null) {
+                withContext(Dispatchers.IO) {
+                    runCatching { reloj.avisoDe(id)?.let { reloj.enviarAlReloj(it) } }
+                    runCatching { reloj.publicarResumen() }
+                }
+            }
         }
     }
 
@@ -555,6 +606,8 @@ class CuentasViewModel(
                     statementsRepo = container.statements,
                     categoriasRepo = container.categorias,
                     noReconocidosDao = container.smsNoReconocidoDao,
+                    reloj = container.reloj,
+                    ubicar = { container.ubicacionDelGasto() },
                 ) as T
         }
     }
