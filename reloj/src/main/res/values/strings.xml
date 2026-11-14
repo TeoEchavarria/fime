@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Fime</string>
+    <string name="tile_etiqueta_1">Fime · Bolsillo 1</string>
+    <string name="tile_etiqueta_2">Fime · Bolsillo 2</string>
+</resources>

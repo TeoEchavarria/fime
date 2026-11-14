@@ -14,6 +14,15 @@
         sube a la tienda tiene que salir sin ellos. Ver PUBLICACION.md.
     -->
 
+    <!--
+        Ubicación precisa, solo para sugerir la categoría de un gasto por el lugar donde
+        se hizo. Es opcional (apagada hasta que el usuario la activa) y se queda en el
+        teléfono: sin INTERNET no tiene por dónde salir. Se pide la precisa y no la
+        aproximada porque esta última, de cientos de metros, no distingue un local de otro.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
     <application
         android:name=".FimeApp"
         android:allowBackup="false"
@@ -95,6 +104,23 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/rutas_compartidas" />
         </provider>
+
+        <!--
+            Atiende los pedidos del reloj (hoy, «mándame el resumen de bolsillos»).
+            Viaja por Bluetooth entre los dos aparatos, no por internet: el
+            manifiesto sigue sin el permiso INTERNET.
+        -->
+        <service
+            android:name=".reloj.ServicioDelReloj"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data
+                    android:scheme="wear"
+                    android:host="*"
+                    android:pathPrefix="/fime/pedir_resumen" />
+            </intent-filter>
+        </service>
 
     </application>
 

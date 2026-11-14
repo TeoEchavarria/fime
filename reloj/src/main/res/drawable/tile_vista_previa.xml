@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vista previa de los tiles en la galería del reloj: el arco grande de un bolsillo. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="192dp"
+    android:height="192dp"
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <path android:fillColor="#07140E" android:pathData="M0,0h192v192h-192z" />
+    <path android:strokeColor="#522E9E6B" android:strokeWidth="15" android:strokeLineCap="round" android:pathData="M39.4,152.6 A80,80 0 1,1 152.6,152.6" />
+    <path android:strokeColor="#2E9E6B" android:strokeWidth="15" android:strokeLineCap="round" android:pathData="M39.4,152.6 A80,80 0 0,1 96,16" />
+</vector>

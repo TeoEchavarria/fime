@@ -22,3 +22,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "fime"
 include(":app")
+include(":reloj")

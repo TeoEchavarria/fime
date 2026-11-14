@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        Con esto el teléfono sabe que este reloj tiene Fime: si la encuentra, le
+        manda el aviso a él y evita que la notificación del teléfono se duplique
+        en la muñeca.
+    -->
+    <string-array name="android_wear_capabilities">
+        <item>fime_reloj</item>
+    </string-array>
+</resources>

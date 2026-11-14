@@ -25,6 +25,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.fime.ui.Destino
 import com.fime.ui.FimeNavHost
 import com.fime.ui.amortizacion.AmortizacionViewModel
+import com.fime.ui.bolsillos.BolsillosScreen
+import com.fime.ui.bolsillos.BolsillosViewModel
+import com.fime.ui.bolsillos.ResumenDeBolsillosCard
+import com.fime.ui.organizar.EstadoUbicacion
+import com.fime.ui.organizar.OrganizarScreen
+import com.fime.ubicacion.LocalizadorDeGasto
+import com.fime.ubicacion.PreferenciasUbicacion
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.fime.ui.organizar.OrganizarViewModel
 import com.fime.ui.simulador.SimuladorScreen
 import com.fime.ui.simulador.SimuladorViewModel
 import com.fime.ui.cuentas.CuentasScreen
@@ -111,11 +121,21 @@ class MainActivity : ComponentActivity() {
                 val exportarVm: ExportarViewModel = viewModel(
                     factory = ExportarViewModel.factory(container),
                 )
+                val bolsillosVm: BolsillosViewModel = viewModel(
+                    factory = BolsillosViewModel.factory(container),
+                )
+                val organizarVm: OrganizarViewModel = viewModel(
+                    factory = OrganizarViewModel.factory(container),
+                )
 
                 val estadoCuentas by cuentasVm.estado.collectAsStateWithLifecycle()
                 val estadoAmortizacion by amortizacionVm.estado.collectAsStateWithLifecycle()
                 val estadoSimulador by simuladorVm.estado.collectAsStateWithLifecycle()
                 val estadoExportar by exportarVm.estado.collectAsStateWithLifecycle()
+                val estadoBolsillos by bolsillosVm.estado.collectAsStateWithLifecycle()
+                val mensajeBolsillos by bolsillosVm.mensaje.collectAsStateWithLifecycle()
+                val estadoOrganizar by organizarVm.estado.collectAsStateWithLifecycle()
+                val mensajeOrganizar by organizarVm.mensaje.collectAsStateWithLifecycle()
                 val excelParaCompartir by exportarVm.archivoParaCompartir
                     .collectAsStateWithLifecycle()
                 val compartido by extractoCompartido.collectAsStateWithLifecycle()
@@ -128,6 +148,29 @@ class MainActivity : ComponentActivity() {
                 var editando by remember { mutableStateOf(false) }
                 var categorizando by remember { mutableStateOf<ObjetoACategorizar?>(null) }
                 var gestionandoCategorias by remember { mutableStateOf(false) }
+                var mostrandoBolsillos by remember { mutableStateOf(false) }
+                var organizando by remember { mutableStateOf(false) }
+
+                // La ubicación de los gastos: el interruptor es del usuario y los permisos
+                // los concede el sistema (también desde Ajustes), así que se releen al
+                // volver a la app.
+                var ubicacionActiva by remember { mutableStateOf(PreferenciasUbicacion.activada(context)) }
+                var permisoPreciso by remember { mutableStateOf(LocalizadorDeGasto.tienePermisoPreciso(context)) }
+                var permisoSegundoPlano by remember { mutableStateOf(LocalizadorDeGasto.tienePermisoEnSegundoPlano(context)) }
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                    permisoPreciso = LocalizadorDeGasto.tienePermisoPreciso(context)
+                    permisoSegundoPlano = LocalizadorDeGasto.tienePermisoEnSegundoPlano(context)
+                }
+                val pedirUbicacion = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions(),
+                ) {
+                    permisoPreciso = LocalizadorDeGasto.tienePermisoPreciso(context)
+                    // Activar y conceder son un solo gesto: si concedió, queda encendido.
+                    if (permisoPreciso) {
+                        PreferenciasUbicacion.activar(context, true)
+                        ubicacionActiva = true
+                    }
+                }
                 var deudaAbierta by remember { mutableStateOf<Long?>(null) }
                 // Los movimientos que componen el bloque de "Compras a una cuota"
                 // que el usuario abrió. Se guardan los ids y no las compras ya
@@ -206,6 +249,71 @@ class MainActivity : ComponentActivity() {
                         onTerminar = amortizacionVm::terminarAsignacion,
                     )
 
+                    organizando -> OrganizarScreen(
+                        estado = estadoOrganizar,
+                        mensaje = mensajeOrganizar,
+                        onVolver = { organizando = false },
+                        onMoverMes = organizarVm::moverMes,
+                        onTodoElHistorial = organizarVm::todoElHistorial,
+                        onSoloPendientes = organizarVm::soloPendientes,
+                        onUnoPorUno = organizarVm::unoPorUno,
+                        onSaltar = organizarVm::saltar,
+                        onAsignar = organizarVm::asignar,
+                        onConfirmarReconocidas = organizarVm::confirmarReconocidas,
+                        onCrearCategoria = organizarVm::crearCategoria,
+                        onMensajeMostrado = organizarVm::descartarMensaje,
+                        ubicacion = EstadoUbicacion(
+                            activada = ubicacionActiva,
+                            permisoPreciso = permisoPreciso,
+                            permisoSegundoPlano = permisoSegundoPlano,
+                            requiereSegundoPlano = BuildConfig.SMS_HABILITADO,
+                        ),
+                        onActivarUbicacion = {
+                            if (LocalizadorDeGasto.tienePermisoPreciso(context)) {
+                                PreferenciasUbicacion.activar(context, true)
+                                ubicacionActiva = true
+                            } else {
+                                pedirUbicacion.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    )
+                                )
+                            }
+                        },
+                        onDesactivarUbicacion = {
+                            PreferenciasUbicacion.activar(context, false)
+                            ubicacionActiva = false
+                        },
+                        onAjustesUbicacion = {
+                            context.startActivity(
+                                Intent(
+                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null),
+                                )
+                            )
+                        },
+                        onProbarUbicacion = { organizarVm.probarUbicacion(context) },
+                        onBorrarUbicaciones = organizarVm::borrarUbicaciones,
+                    )
+
+                    mostrandoBolsillos -> BolsillosScreen(
+                        estado = estadoBolsillos,
+                        mensaje = mensajeBolsillos,
+                        onVolver = { mostrandoBolsillos = false },
+                        onMoverPeriodo = bolsillosVm::moverPeriodo,
+                        onPeriodoActual = bolsillosVm::periodoActual,
+                        onCrear = bolsillosVm::crear,
+                        onGuardar = bolsillosVm::guardar,
+                        onEliminar = bolsillosVm::eliminar,
+                        onProbarReloj = bolsillosVm::probarReloj,
+                        onOrganizar = {
+                            organizarVm.mesActual()
+                            organizando = true
+                        },
+                        onMensajeMostrado = bolsillosVm::descartarMensaje,
+                    )
+
                     seleccionado != null -> {
                         DetalleInstrumentoScreen(
                             item = seleccionado,
@@ -273,19 +381,28 @@ class MainActivity : ComponentActivity() {
                                         onRegistrarPago = { destino, valor, origen ->
                                             cuentasVm.registrarPago(destino, valor, origen)
                                         },
+                                        onAlternarEnPlazo = cuentasVm::alternarEnPlazo,
+                                        onContarSoloEnPlazo = cuentasVm::contarSoloEnPlazo,
+                                        pie = {
+                                            ResumenDeBolsillosCard(
+                                                estado = estadoBolsillos,
+                                                onClick = {
+                                                    bolsillosVm.periodoActual()
+                                                    mostrandoBolsillos = true
+                                                },
+                                            )
+                                        },
                                     )
                                 },
                                 contenidoAmortizacion = {
                                     SimuladorScreen(
                                         estado = estadoSimulador,
-                                        onSimulador = simuladorVm::cambiarSimulador,
-                                        onMonto = simuladorVm::cambiarMonto,
-                                        onCuotas = simuladorVm::cambiarCuotas,
-                                        onEstrategia = simuladorVm::cambiarEstrategia,
-                                        onModo = simuladorVm::cambiarModo,
-                                        onObligacion = simuladorVm::elegirObligacion,
-                                        onPlazo = simuladorVm::cambiarPlazo,
+                                        onTipo = simuladorVm::cambiarTipo,
+                                        onMeses = simuladorVm::cambiarMeses,
+                                        onTopeInteres = simuladorVm::cambiarTopeInteres,
                                         onIngreso = simuladorVm::cambiarIngreso,
+                                        onPorcentajeLibre = simuladorVm::cambiarPorcentajeLibre,
+                                        onElegirSugerido = simuladorVm::elegirSugerido,
                                         exportar = {
                                             ExportarExcelCard(
                                                 estado = estadoExportar,

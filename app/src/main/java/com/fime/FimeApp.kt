@@ -29,5 +29,11 @@ class FimeApp : Application() {
                 container.instrumentos.sembrarCuentaPorDefecto()
             }
         }
+
+        // El reloj se mantiene al día mientras la app viva. Si no hay reloj, no
+        // hace nada: cada publicación falla en silencio.
+        if (!BuildConfig.DEMO) {
+            container.reloj.mantenerSincronizado(CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        }
     }
 }
