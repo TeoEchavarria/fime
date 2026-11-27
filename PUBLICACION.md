@@ -192,3 +192,13 @@ el repo: `KEYSTORE_BASE64` (`base64 -i fime-release.jks | pbcopy`),
       en la consola.
 - [ ] Probar el APK de release ofuscado (R8) de punta a punta
 - [ ] Decidir qué hacer con los datos que ya hay en el teléfono bajo `com.fime`
+
+## Ubicación (ACCESS_FINE_LOCATION / ACCESS_COARSE_LOCATION)
+
+El sabor `play` declara ahora ubicación precisa y aproximada, solo para guardar dónde se
+registra a mano un gasto y sugerir su categoría por lugar. Es opcional y está apagada por
+defecto. Si se sube a Play hay que declararlo: el formulario de «Seguridad de los datos»
+(ubicación precisa, recopilada, **no** compartida, procesada solo en el dispositivo) y la
+justificación del permiso. `ACCESS_BACKGROUND_LOCATION` solo está en el manifiesto de
+`full`, igual que los de SMS.
+
