@@ -98,3 +98,5 @@ ubicación. Los datos no salen del teléfono ni van en el Excel, y se pueden bor
 misma tarjeta. Leerla con la app cerrada (SMS) exige el permiso «todo el tiempo», que se
 concede a mano en Ajustes y solo existe en el sabor `full`.
 
+<!-- memo-agente sandbox test: safe to delete -->
+
