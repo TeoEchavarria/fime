@@ -173,6 +173,35 @@ val MIGRACION_11_12 = object : Migration(11, 12) {
 }
 
 /**
+ * v12 -> v13: en el reloj se ven «Otros» y «Personal» en lugar de «Mercado» y
+ * «Transporte». Sin cambios de esquema: solo datos, para no tener que tocarlo a
+ * mano en el teléfono.
+ *
+ * Si todavía no hay un bolsillo «Otros» (o «Personal»), el de «Mercado» (o
+ * «Transporte») toma ese nombre y conserva tope, categorías e historial. Luego
+ * esos dos quedan visibles en el reloj y como los destacados de sus tiles; el
+ * resto deja de estar destacado en el tile.
+ */
+val MIGRACION_12_13 = object : Migration(12, 13) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        listOf("Mercado" to "Otros", "Transporte" to "Personal").forEach { (viejo, nuevo) ->
+            db.execSQL(
+                "UPDATE bolsillo SET nombre = ?, emoji = '' WHERE nombre = ? COLLATE NOCASE " +
+                    "AND NOT EXISTS (SELECT 1 FROM bolsillo WHERE nombre = ? COLLATE NOCASE)",
+                arrayOf(nuevo, viejo, nuevo),
+            )
+        }
+        db.execSQL(
+            "UPDATE bolsillo SET mostrarEnTile = " +
+                "CASE WHEN nombre IN ('Otros', 'Personal') COLLATE NOCASE THEN 1 ELSE 0 END",
+        )
+        db.execSQL(
+            "UPDATE bolsillo SET mostrarEnReloj = 1 WHERE nombre IN ('Otros', 'Personal') COLLATE NOCASE",
+        )
+    }
+}
+
+/**
  * Inserta las cuatro categorías base con ids fijos.
  *
  * Corre en la migración y también al crear la base desde cero: sin ellas, una

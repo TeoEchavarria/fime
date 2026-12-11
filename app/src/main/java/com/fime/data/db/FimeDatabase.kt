@@ -39,7 +39,7 @@ import com.fime.data.db.entity.Statement
         ReglaCategoria::class,
         Bolsillo::class,
     ],
-    version = 12,
+    version = 13,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -83,6 +83,7 @@ abstract class FimeDatabase : RoomDatabase() {
                     MIGRACION_9_10,
                     MIGRACION_10_11,
                     MIGRACION_11_12,
+                    MIGRACION_12_13,
                 )
                 // En una instalación nueva no corre ninguna migración, así que
                 // las categorías base tienen que sembrarse también aquí: sin
